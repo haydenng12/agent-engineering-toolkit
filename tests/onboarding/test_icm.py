@@ -179,3 +179,46 @@ class ICMTests(unittest.TestCase):
             with self.assertRaises(res.ContractError):await ACPAdapter(Peer(),"/workspace").start(req)
             with self.assertRaises(res.ContractError):await ACPAdapter(Peer(),"/workspace",context_package=output).start(dataclasses.replace(req,context_sha256=None))
         asyncio.run(run())
+
+    def test_resolved_working_artifacts(self):
+        self.init()
+        data=b"synthetic independent check output\n"
+        identity="sha256:"+project.digest(data)
+        self.write_task(dict(self.task,evidence=[identity],prior_findings=[identity]))
+        with self.assertRaises(res.ContractError):cw.plan(self.root,"reviewer",self.task_path)
+        store=self.parent/"artifacts";store.mkdir()
+        artifact=store/("sha256-"+identity[7:]+".txt")
+        artifact.write_bytes(b"wrong")
+        with self.assertRaises(res.ContractError):cw.plan(self.root,"reviewer",self.task_path,artifact_store=store)
+        artifact.write_bytes(data)
+        plan=cw.plan(self.root,"reviewer",self.task_path,artifact_store=store)
+        self.assertEqual(len(plan["artifacts"]),1)
+        self.assertEqual(plan["artifacts"][0]["kinds"],["evidence","prior_findings"])
+        workspace=self.parent/"review"
+        cw.prepare(self.root,"reviewer",self.task_path,[],32768,workspace,plan["context_sha256"],artifact_store=store)
+        self.assertEqual((workspace/plan["artifacts"][0]["path"]).read_bytes(),data)
+        context=cw.harness_context(workspace,plan["context_sha256"])
+        self.assertEqual(context.evidence,(identity,))
+        self.assertIn((plan["artifacts"][0]["path"],identity),context.documents)
+        self.write_task(dict(self.task,evidence=[identity,identity]))
+        with self.assertRaises(res.ContractError):cw.plan(self.root,"reviewer",self.task_path,artifact_store=store)
+        self.write_task(dict(self.task,evidence=["sha256:"+format(i,"064x") for i in range(17)]))
+        with self.assertRaises(res.ContractError):cw.plan(self.root,"reviewer",self.task_path,artifact_store=store)
+
+    def test_advisory_map(self):
+        from aet import context_map
+        report=context_map.impact(self.bundle,["db/migrate.sql","unmapped.txt"])
+        self.assertEqual(report["direct"],["db"])
+        self.assertEqual(report["potential_dependents"],["web"])
+        self.assertEqual(report["unmapped"],["unmapped.txt"])
+        self.assertEqual(report["mandatory_checks"]["full"],["integration","unit"])
+        self.assertFalse(report["authorized"])
+        self.assertEqual(context_map.impact(self.bundle,["."])["direct"],["db","web"])
+        incomplete=project.empty_bundle()
+        self.assertEqual(context_map.impact(incomplete,["x"])["dependency_status"],"unknown")
+        for paths in ([],[None],["../bad"]):
+            with self.assertRaises(res.ContractError):context_map.impact(self.bundle,paths)
+        self.init()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["--project",str(self.root),"icm","map","--changed","db/migrate.sql"]),0)
+        self.assertEqual(json.loads(out.getvalue())["direct"],["db"])
