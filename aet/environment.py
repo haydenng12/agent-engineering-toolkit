@@ -15,7 +15,7 @@ SUPPORTED={"postgres":{"connection-url":"DATABASE_URL"},
            "redis":{"connection-url":"REDIS_URL"},
            "sqlite":{"database-path":"SQLITE_PATH"},
            "http-mock":{"base-url":"HTTP_MOCK_URL"}}
-MANAGERS={"pip","npm"}
+MANAGERS={"pip","npm","pnpm","yarn-classic","yarn-modern","uv","poetry"}
 MAX_PLAN=96*1024
 
 def confirmed(bundle,domain,field):
@@ -77,6 +77,8 @@ def plan(root,grant,mode,topology="local"):
             if s["config"] not in grant.files:raise res.ContractError("Mock configuration outside approved source")
             from .environment_mock import routes
             s["routes"]=routes(project.read_bytes(root,s["config"],65536))
+            if len(json.dumps(s["routes"],ensure_ascii=True))>3000:
+                raise res.ContractError("Mock routes exceed sidecar argument budget")
         services.append(s)
     runtimes=[]
     kinds=set()
@@ -88,8 +90,8 @@ def plan(root,grant,mode,topology="local"):
         path=p["lockfile"]
         if path not in grant.files:
             raise res.ContractError("Lockfile not in approved snapshot")
-        if p["manager"]=="npm" and not any(path.startswith(w+"/") for w in grant.writable):
-            raise res.ContractError("npm install requires approved writable package directory")
+        if p["manager"]!="pip" and not any(path.startswith(w+"/") for w in grant.writable):
+            raise res.ContractError("Installer requires approved writable package directory")
         p["lockfile_sha256"]=project.digest(project.read_bytes(root,path,sp.MAX_FILE))
         runtimes.append(p)
     def cmd(c):

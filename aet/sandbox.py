@@ -496,6 +496,8 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                         raise res.ContractError("Invalid exit status")
                     record["exit_code"]=code
                     record["outcome"]="oom" if observation.get("OOMKilled") else ("completed" if code==0 else "failed")
+                    if record["outcome"]=="completed" and any(not backend.inspect(child,timeout=min(10,remaining()))["State"]["Running"] for child in record.get("sidecars",[])):
+                        record["outcome"]="service_failed"
                     if export and record["outcome"]=="completed":
                         from .sandbox_export import proposal
                         candidate=proposal(bytes(capture),snapshot,grant,record["snapshot"])

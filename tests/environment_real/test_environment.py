@@ -88,7 +88,7 @@ class RealEnvironmentTests(unittest.TestCase):
         project.initialize(self.root,{"bundle":bundle,"sources":{},"locations":[]},apply=True)
         self.grant=sp.parse(json.dumps({"version":1,"image":IMAGE,"runtime":"runc","roles":["implementer"],
             "files":["app/task.py","app/requirements.lock","app/package.json","app/package-lock.json","app/vendor/fixture-node/package.json","app/vendor/fixture-node/index.js"],"writable":["app"],
-            "seconds":120,"cleanup_seconds":15,"memory_mib":768,"cpu_millicores":1000,"pids":128,"disk_mib":512,"log_mib":4}).encode())
+            "seconds":120,"cleanup_seconds":15,"memory_mib":1024,"cpu_millicores":1500,"pids":192,"disk_mib":512,"log_mib":4}).encode())
         self.addCleanup(self.recover)
     def recover(self):
         if self.state.exists():

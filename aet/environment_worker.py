@@ -91,6 +91,41 @@ def main(raw):
                 if Path("/opt/aet/npm-cache").is_dir():shutil.copytree("/opt/aet/npm-cache",cache)
                 command([*npm,"ci","--offline","--ignore-scripts","--no-audit","--no-fund","--cache",str(cache)],
                         cwd,cap=spec["seconds"])
+            elif manager in ("pnpm","yarn-classic","yarn-modern"):
+                node="/usr/local/bin/node"
+                if command([node,"--version"],capture=True)!="v"+runtime["runtime_version"]:
+                    raise RuntimeError("Node version mismatch")
+                tool={"pnpm":"/opt/aet/managers/pnpm/bin/pnpm.cjs",
+                      "yarn-classic":"/opt/aet/managers/yarn/bin/yarn.js",
+                      "yarn-modern":"/opt/aet/managers/@yarnpkg/cli-dist/bin/yarn.js"}[manager]
+                if command([node,tool,"--version"],capture=True)!=runtime["manager_version"]:
+                    raise RuntimeError("Manager version mismatch")
+                cache=base/manager
+                if Path("/opt/aet/"+manager+"-cache").is_dir():
+                    shutil.copytree("/opt/aet/"+manager+"-cache",cache)
+                else:cache.mkdir()
+                args={"pnpm":["install","--offline","--frozen-lockfile","--ignore-scripts","--store-dir",str(cache)],
+                      "yarn-classic":["install","--offline","--frozen-lockfile","--ignore-scripts","--non-interactive","--cache-folder",str(cache)],
+                      "yarn-modern":["install","--immutable","--mode=skip-build"]}[manager]
+                extra={"YARN_ENABLE_NETWORK":"0","YARN_ENABLE_SCRIPTS":"0","YARN_ENABLE_GLOBAL_CACHE":"0",
+                       "YARN_CACHE_FOLDER":str(cache)}
+                command([node,tool,*args],cwd,cap=spec["seconds"],extra=extra)
+            elif manager in ("uv","poetry"):
+                if command([sys.executable,"--version"],capture=True)!="Python "+runtime["runtime_version"]:
+                    raise RuntimeError("Python version mismatch")
+                tool="/usr/local/bin/"+manager
+                observed=command([tool,"--version"],capture=True)
+                if observed not in (manager+" "+runtime["manager_version"],"Poetry (version "+runtime["manager_version"]+")") and not observed.startswith(manager+" "+runtime["manager_version"]+" "):
+                    raise RuntimeError("Manager version mismatch")
+                extra={"UV_OFFLINE":"1","UV_PYTHON_DOWNLOADS":"never","UV_CACHE_DIR":str(base/"uv-cache"),
+                       "POETRY_VIRTUALENVS_IN_PROJECT":"true","POETRY_NO_INTERACTION":"1","POETRY_CACHE_DIR":str(base/"poetry-cache")}
+                for name in ("uv","poetry"):
+                    source=Path("/opt/aet/"+name+"-cache")
+                    if source.is_dir():shutil.copytree(source,base/(name+"-cache"))
+                args=["sync","--locked","--offline","--no-install-project","--python",sys.executable] if manager=="uv" else ["sync","--no-root","--no-interaction"]
+                if manager=="poetry":command([tool,"check","--lock"],cwd,cap=spec["seconds"],extra=extra)
+                command([tool,*args],cwd,cap=spec["seconds"],extra=extra)
+                env["PATH"]=str(cwd/".venv/bin")+":"+env["PATH"]
             else:raise RuntimeError("Unknown installer")
             if hashlib.sha256(lock.read_bytes()).hexdigest()!=runtime["lockfile_sha256"]:
                 raise RuntimeError("Installer changed lockfile")

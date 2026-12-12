@@ -88,3 +88,25 @@ class EnvironmentPlanTests(ProjectFixture,unittest.TestCase):
             self.assertEqual(execute.call_args.kwargs["expected_snapshot"],spec["snapshot_sha256"])
             execute.return_value={"outcome":"failed","cleanup_confirmed":True}
             self.assertFalse(e.run(self.root,self.parent/"state",self.g,"full",spec["plan_sha256"])["clean"])
+
+    def test_sidecar_plan_and_config(self):
+        from aet import environment_sidecars as side, environment_mock as mock
+        self.g=dataclasses.replace(self.g,memory_mib=512,disk_mib=256,cpu_millicores=1000,pids=128)
+        with patch("aet.environment.project.load",return_value=self.bundle),patch("aet.environment.project.drift",return_value={"changes":[]}):
+            p=e.plan(self.root,self.g,"full","sidecars")
+            self.assertEqual(p["topology"],"sidecars")
+            main,children=side.allocation(self.g,p["services"])
+            self.assertEqual(main.memory_mib+sum(g.memory_mib for g in children),self.g.memory_mib)
+            self.assertEqual(main.disk_mib+sum(g.disk_mib for g in children),self.g.disk_mib)
+            with self.assertRaises(res.ContractError):side.allocation(dataclasses.replace(self.g,runtime="runsc"),p["services"])
+            with self.assertRaises(res.ContractError):side.allocation(parse(),p["services"])
+            with self.assertRaises(res.ContractError):e.plan(self.root,self.g,"full","bad")
+        routes=[{"path":"/items","status":200,"body":{"items":[]}}]
+        self.assertEqual(mock.routes(json.dumps({"routes":routes}).encode()),routes)
+        for bad in ([],{"routes":None},{"routes":[{}]},{"routes":[{**routes[0],"path":"/health"}]},
+                    {"routes":[{**routes[0],"status":302}]},{"routes":routes*2},{"routes":[{**routes[0],"body":"a"*5000}]}):
+            with self.assertRaises(res.ContractError):mock.routes(json.dumps(bad).encode())
+        d=side.descriptors(p["services"])
+        self.assertEqual(d[0]["kind"],"postgres")
+        self.assertNotEqual(d[0]["password"],side.descriptors(p["services"])[0]["password"])
+        self.assertEqual(side.names("aet-fixture",d),["aet-fixture-svc-0"])
