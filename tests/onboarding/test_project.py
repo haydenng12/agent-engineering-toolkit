@@ -151,3 +151,29 @@ class ProjectTests(unittest.TestCase):
         with self.assertRaises(res.ContractError):
             project.atomic_write(self.root/"README.md",b"replacement",b"old")
         self.assertEqual((self.root/"README.md").read_text(),"new")
+
+    def test_explicit_drift_acknowledgement(self):
+        self.node()
+        project.initialize(self.root,project.discover(self.root,["app"]),apply=True)
+        self.write("app/package.json",'{"scripts":{}}')
+        old=project.load(self.root)
+        self.assertFalse(project.acknowledge_drift(self.root,"Reviewed source")["applied"])
+        self.assertFalse(project.drift(self.root)["clean"])
+        self.assertTrue(project.acknowledge_drift(self.root,"Reviewed source",apply=True)["applied"])
+        self.assertTrue(project.drift(self.root)["clean"])
+        self.assertEqual(project.load(self.root),old)
+        with self.assertRaises(res.ContractError):
+            project.acknowledge_drift(self.root," ")
+
+    def test_typed_field_edit(self):
+        project.initialize(self.root,project.discover(self.root),apply=True)
+        value={"id":"demo","name":"Demo","description":"Example"}
+        self.assertFalse(project.set_field(self.root,"project","identity",value,"confirmed","Maintainer",None)["applied"])
+        self.assertEqual(project.load(self.root)["project"]["identity"]["status"],"unknown")
+        self.assertTrue(project.set_field(self.root,"project","identity",value,"confirmed","Maintainer",None,apply=True)["applied"])
+        self.assertEqual(project.load(self.root)["project"]["identity"]["value"],value)
+        self.assertTrue(project.sync_docs(self.root)["changed"])
+        with self.assertRaises(res.ContractError):
+            project.set_field(self.root,"project","schema_version",1,"confirmed","Maintainer",None)
+        with self.assertRaises(res.ContractError):
+            project.set_field(self.root,"project","identity",None,"confirmed","Maintainer",None)

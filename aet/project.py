@@ -273,7 +273,7 @@ def drift(root):
     changes = []
     if baseline.is_file():
         record = res.parse_yaml(read_bytes(root, BASE+"/discovery.json"))
-        if not isinstance(record, dict) or set(record) != {"sources","locations"} or not isinstance(record["sources"],dict) or not isinstance(record["locations"],list):
+        if not isinstance(record, dict) or not {"sources","locations"} <= set(record) or set(record) - {"sources","locations","acknowledgement"} or not isinstance(record["sources"],dict) or not isinstance(record["locations"],list):
             raise ContractError("Invalid discovery baseline")
         if len(record["locations"]) > 32 or not all(isinstance(p,str) for p in record["locations"]):
             raise ContractError("Invalid baseline locations")
@@ -290,3 +290,65 @@ def drift(root):
     if sync_docs(root)["changed"]:
         changes.append({"path":"README.md","status":"generated_section_drift"})
     return {"changes":changes,"clean":not changes,"authorized":False}
+
+
+def acknowledge_drift(root, reason, *, apply=False):
+    """Record explicitly reviewed source changes; does not change manifest status."""
+    if not isinstance(reason,str) or not reason.strip() or len(reason)>500:
+        raise ContractError("A nonempty review reason of at most 500 characters is required")
+    root=root_path(root)
+    bundle=load(root)
+    status=drift(root)
+    baseline=path_at(root,BASE+"/discovery.json")
+    if not baseline.is_file():
+        raise ContractError("Missing discovery baseline; recover it explicitly")
+    original=read_bytes(root,BASE+"/discovery.json")
+    old=res.parse_yaml(original)
+    locations=old["locations"]
+    # No re-discovery or inference: rehash only the declared marker set.
+    sources={}
+    for location in locations:
+        for marker in MARKERS:
+            name=("" if location=="." else location+"/")+marker
+            if path_at(root,name).is_file():
+                sources[name]=digest(read_bytes(root,name))
+    updated={"locations":locations,"sources":sources,"acknowledgement":{
+        "reason":reason,"manifest_sha256":digest(json_bytes(bundle)),
+        "previous_baseline_sha256":digest(original)}}
+    if apply:
+        with edit_lock(root):
+            if load(root)!=bundle or drift(root)!=status:
+                raise ContractError("Repository changed since acknowledgement preview")
+            # Check actual hashes, not just the list of changed filenames.
+            for location in locations:
+                for marker in MARKERS:
+                    name=("" if location=="." else location+"/")+marker
+                    p=path_at(root,name)
+                    current=digest(read_bytes(root,name)) if p.is_file() else None
+                    if current!=sources.get(name):
+                        raise ContractError("Source changed during acknowledgement")
+            atomic_write(baseline,json_bytes(updated),original)
+    return {"applied":apply,"changes":status["changes"],"authorized":False,
+            "warning":"Source baseline only; manifest declarations and permissions unchanged"}
+
+
+def set_field(root, domain, field, value, status, source, reason, *, apply=False):
+    """Explicitly edit one typed record; no authority is established."""
+    root=root_path(root)
+    bundle=load(root)
+    if domain not in res.DOMAINS or field not in bundle[domain] or field=="schema_version":
+        raise ContractError("Unknown domain field")
+    old=read_bytes(root,f"{BASE}/{domain}.yaml",res.MAX_BYTES)
+    bundle[domain][field]={"status":status,"value":value,"source":source,"reason":reason}
+    res.validate(bundle)
+    target=path_at(root,f"{BASE}/{domain}.yaml")
+    if apply:
+        with edit_lock(root):
+            # Validate the entire current bundle again; compare target bytes.
+            current=load(root)
+            current[domain][field]=bundle[domain][field]
+            if current!=bundle:
+                raise ContractError("Another manifest changed since planning")
+            atomic_write(target,json_bytes(bundle[domain]),old)
+    return {"domain":domain,"field":field,"status":status,"applied":apply,
+            "readme_sync_required":True,"authorized":False}

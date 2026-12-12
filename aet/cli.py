@@ -56,7 +56,17 @@ def main(argv=None):
     docs_sub=docs.add_subparsers(dest="docs_action",required=True)
     sync=docs_sub.add_parser("sync")
     sync.add_argument("--apply",action="store_true")
-    sub.add_parser("drift")
+    drift=sub.add_parser("drift")
+    drift.add_argument("--acknowledge",metavar="REASON")
+    drift.add_argument("--apply",action="store_true")
+    field=sub.add_parser("set-field")
+    field.add_argument("domain",choices=res.DOMAINS)
+    field.add_argument("field")
+    field.add_argument("--value-json",default="null")
+    field.add_argument("--status",choices=["confirmed","inferred","unknown","not_applicable","stale"],required=True)
+    field.add_argument("--source")
+    field.add_argument("--reason")
+    field.add_argument("--apply",action="store_true")
     sub.add_parser("compatibility")
     verify=sub.add_parser("verify")
     mode=verify.add_mutually_exclusive_group()
@@ -85,7 +95,11 @@ def main(argv=None):
         elif args.action=="docs":
             result=project.sync_docs(root,apply=args.apply)
         elif args.action=="drift":
-            result=project.drift(root)
+            if args.apply and not args.acknowledge:
+                raise res.ContractError("--apply requires --acknowledge REASON")
+            result=project.acknowledge_drift(root,args.acknowledge,apply=args.apply) if args.acknowledge else project.drift(root)
+        elif args.action=="set-field":
+            result=project.set_field(root,args.domain,args.field,json.loads(args.value_json),args.status,args.source,args.reason,apply=args.apply)
         else:
             result=verify_plan(root,args.mode)
         print(json.dumps(result,indent=2,ensure_ascii=True))

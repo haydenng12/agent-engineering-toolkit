@@ -15,7 +15,8 @@ Use aet --project PATH before the subcommand.
 - validate: structural/semantic validation of the six domains.
 - doctor --operation verify: planning blockers, never authorizes execution.
 - docs sync / docs sync --apply: preview/atomically replace the generated region.
-- drift: compare bounded source hashes and generated documentation.
+- drift: compare bounded source hashes and generated documentation. drift --acknowledge REASON --apply explicitly accepts a reviewed source baseline without confirming any declarations.
+- set-field DOMAIN FIELD --status confirmed --source SOURCE --value-json JSON --apply: edit one record after validating the entire bundle. Preview by omitting --apply; use docs sync afterward.
 - compatibility: exact candidate version matrix.
 - verify --plan --quick / verify --plan --full: pure plan and explicit blockers; no project command execution.
 
