@@ -7,7 +7,7 @@ name = "agent-engineering-toolkit"
 version = "0.1.0.dev1"
 description = "Manifest-driven engineering contracts and onboarding"
 requires-python = ">=3.10"
-dependencies = ["jsonschema==4.26.0", "PyYAML==6.0.3"]
+dependencies = ["jsonschema==4.26.0", "PyYAML==6.0.3", "filelock==3.18.0", "tomli==2.2.1"]
 
 [project.scripts]
 aet = "aet.cli:main"
