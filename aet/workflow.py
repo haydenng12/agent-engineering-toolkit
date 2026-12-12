@@ -69,6 +69,13 @@ def select(bundle,workflow,stage_id,role,changed,analysis=None):
     result=[]
     for rule in workflow["references"]:
         if not set(rule["components"])<=known:raise res.ContractError("Reference rule names unknown component")
-        if role in rule["roles"] and (not rule["components"] or report is None or report["unmapped"] or report["component_status"]!="confirmed" or report["dependency_status"]!="confirmed" or components.intersection(rule["components"])):
+        if role in rule["roles"] and (not rule["components"] or report is None or report["unmapped"] or report["component_status"]!="confirmed" or report["dependency_status"]!="confirmed" or (analysis is not None and (analysis["incomplete"] or analysis["unresolved"])) or components.intersection(rule["components"])):
             result.append(rule["path"])
     return stage,result,report
+
+
+def describe(definition):
+    validate(definition)
+    return {"definition":definition,"stages":[{"id":s["id"],"role":s["role"],"inputs":s["requires"],
+             "output":OUTPUTS[s["role"]],"controller_owned":s["role"]=="verifier",
+             "check":"independent-controller-gate"} for s in definition["stages"]],"authorized":False}

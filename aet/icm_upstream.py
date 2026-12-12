@@ -2,6 +2,9 @@
 import hashlib
 from importlib.resources import files
 import json
+import posixpath
+import re
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +14,7 @@ from contracts.res import ContractError
 from . import project
 
 COMMIT="8bc2f5610d3843b3ffa31a142effe6b6337fef3c"
+MANIFEST_BLOB="47f5d12057fbca9b71e858fcd3d38a109a02acb0"
 ROOT=files("aet").joinpath("icm_vendor")
 INVENTORY={"LICENSE","README.md","SKILL.md","references/core.md","references/forms.md",
            "references/system-map.md","references/bundle-from-sources.md",
@@ -19,10 +23,14 @@ INVENTORY={"LICENSE","README.md","SKILL.md","references/core.md","references/for
               "plan.md","claim.md","bundle-schema.md","keep-out.txt")),
            *("scripts/"+p for p in ("links.py","viz.py","index.py","quotes.py"))}
 
+def blob(raw):
+    return hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
+
 def distribution():
     """Verify the reviewed distribution, not an arbitrary candidate skill."""
     try:
         raw=ROOT.joinpath("UPSTREAM.json").read_bytes()
+        if blob(raw)!=MANIFEST_BLOB:raise ContractError("Unapproved ICM manifest identity")
         manifest=json.loads(raw)
         if (set(manifest)!={"repository","commit","files"} or manifest["repository"]!="RinDig/icm-architect"
             or manifest["commit"]!=COMMIT or set(manifest["files"])!=INVENTORY):
@@ -31,7 +39,7 @@ def distribution():
         for name in sorted(INVENTORY):
             content=ROOT.joinpath(*name.split("/")).read_bytes()
             # Git blob identity is checked against the pinned commit inventory.
-            actual=hashlib.sha1(b"blob "+str(len(content)).encode()+b"\0"+content).hexdigest()
+            actual=blob(content)
             if actual!=manifest["files"][name]:
                 raise ContractError("ICM upstream file identity mismatch: "+name)
             data[name]=content
@@ -57,6 +65,63 @@ def stage_contract(data,stage,inputs,process,output,check):
             "- "+chr(96)+output+chr(96)+" -> "+chr(96)+"output/"+chr(96),"",headings[3],check,
             "Only the controller may establish a successful check; this file grants no authority.",""])).encode()
 
+def validate_routes(lock,content):
+    """Independent cold walk through generated files; no guessed paths."""
+    stage=lock["stage"]
+    def links(name):
+        return re.findall(r"\[[^\]]+\]\(([^)\s]+)\)",content[name].decode("utf-8"))
+    if links("AGENTS.md")!=["CONTEXT.md"] or links("CONTEXT.md")!=[stage+"/CONTEXT.md"]:
+        raise ContractError("ICM entry/catalog routing must be exact")
+    path=stage+"/CONTEXT.md"
+    lines=content[path].decode("utf-8").splitlines()
+    headers=[line for line in lines if line.startswith("## ")]
+    if headers!=["## Inputs","## Process","## Outputs","## Check"]:
+        raise ContractError("Invalid stage contract sections")
+    start=lines.index("## Inputs")
+    end=lines.index("## Process")
+    seen={}
+    for line in lines[start+1:end]:
+        if not line.startswith("- "):continue
+        match=re.fullmatch(r"- (Working \(this run\)|Reference \(every run\)|Optional reference): "+chr(96)+r"([^"+chr(96)+r"]+)"+chr(96)+r"(?: .*)?",line)
+        if not match:raise ContractError("Invalid stage input declaration")
+        label,relative=match.groups()
+        target=posixpath.normpath(posixpath.join(stage,relative))
+        if relative.startswith("/") or target not in content or target in seen:
+            raise ContractError("Unapproved, missing or duplicate stage input")
+        seen[target]=label
+    expected={stage+"/task.json":"Working (this run)",
+              **{a["path"]:"Working (this run)" for a in lock["artifacts"]},
+              **{r["path"]:("Optional reference" if r["path"] in lock["optional"] else "Reference (every run)") for r in lock["references"]}}
+    if seen!=expected:raise ContractError("Stage contract input inventory mismatch")
+    expected_links=["../"+r["path"] for r in lock["references"]]
+    if links(path)!=expected_links:raise ContractError("Stage reference links differ from approved inventory")
+    from .workflow import OUTPUTS
+    required="- "+chr(96)+OUTPUTS[lock["role"]]+chr(96)+" -> "+chr(96)+"output/"+chr(96)
+    section=lines[lines.index("## Outputs")+1:lines.index("## Check")]
+    if [line for line in section if line.strip()]!=[required]:
+        raise ContractError("Stage output does not match required role contract")
+    return {"route":["AGENTS.md","CONTEXT.md",path],"inputs":list(seen),"output":stage+"/output/"+OUTPUTS[lock["role"]]}
+
+def export(root,destination,approved_digest):
+    """Install the pinned skill into a new operator-selected folder, never auto-load it."""
+    from . import sandbox_policy as sp
+    identity,data=distribution()
+    if approved_digest!=identity["content_sha256"]:
+        raise ContractError("Skill export requires approved distribution digest")
+    destination=sp.external_path(destination,project.root_path(root))
+    if destination.name!="icm-architect":raise ContractError("Upstream skill folder must be named icm-architect")
+    destination.mkdir(mode=0o700)
+    try:
+        for name,raw in data.items():
+            target=project.path_at(destination,name)
+            target.parent.mkdir(parents=True,exist_ok=True)
+            with target.open("xb") as stream:stream.write(raw)
+        (destination/"UPSTREAM.json").write_bytes(ROOT.joinpath("UPSTREAM.json").read_bytes())
+    except BaseException:
+        shutil.rmtree(destination)
+        raise
+    return {**identity,"directory":str(destination),"authorized":False}
+
 def walk(lock,content):
     """Run actual upstream links.py on a private bounded routing projection.
 
@@ -66,6 +131,7 @@ def walk(lock,content):
     """
     identity,data=distribution()
     if identity!=lock["upstream"]:raise ContractError("ICM distribution changed since approval")
+    cold=validate_routes(lock,content)
     stage=lock["stage"]
     routing={"AGENTS.md","CONTEXT.md",stage+"/CONTEXT.md"}
     with tempfile.TemporaryDirectory(prefix="aet-icm-") as tmp:
@@ -94,4 +160,4 @@ def walk(lock,content):
         if ("AGENTS.md","CONTEXT.md") not in edges or ("CONTEXT.md",stage+"/CONTEXT.md") not in edges:
             raise ContractError("ICM entry routing incomplete")
         return {"upstream":identity,"nodes":sorted(nodes),"edges":[list(e) for e in sorted(edges)],
-                "route":["AGENTS.md","CONTEXT.md",stage+"/CONTEXT.md"],"links_valid":True,"authorized":False}
+                "route":cold["route"],"links_valid":True,"authorized":False}

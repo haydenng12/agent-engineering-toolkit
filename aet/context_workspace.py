@@ -30,7 +30,9 @@ def compiler_identity():
 def task_input(root,path):
     with sp.external_path(path,root).open("rb") as stream:raw=stream.read(MAX_FILE+1)
     if len(raw)>MAX_FILE:raise res.ContractError("Task input too large")
-    task=res.parse_yaml(raw)
+    return validate_task(res.parse_yaml(raw))
+
+def validate_task(task):
     if not isinstance(task,dict) or not {"task","criteria","snapshot","policy","evidence","prior_findings"}<=set(task) or set(task)-{"task","criteria","snapshot","policy","evidence","prior_findings","stage_inputs"}:
         raise res.ContractError("Invalid task input")
     require_text(task["task"],"task",16384)
@@ -66,6 +68,10 @@ def assemble(root,role,task_path,references,max_bytes,artifact_store=None,*,temp
     stage,domains,process,output,check=ROLES[role]
     task=task_input(root,task_path)
     bundle=project.load(root)
+    if analysis is not None:
+        from .dependency_analysis import validate as validate_analysis
+        validate_analysis(root,analysis)
+        if not changed:raise res.ContractError("Source analysis for selection requires changed paths")
     optional_sources=set()
     selected=None
     selection=None
@@ -150,7 +156,7 @@ def assemble(root,role,task_path,references,max_bytes,artifact_store=None,*,temp
     files=[{"path":name,"sha256":"sha256:"+project.digest(raw),"bytes":len(raw)} for name,raw in sorted(content.items())]
     lock={"version":2,"role":role,"stage":stage,"manifest_sha256":digest(bundle),"snapshot":task["snapshot"],"policy":task["policy"],
           "references":records,"artifacts":artifacts,"files":files,"upstream":upstream,
-          "workflow":definition,"selection":selection,"delivery":delivery,"optional":optional,"bytes":total,"max_bytes":max_bytes,"task_sha256":digest(task),
+          "workflow":definition,"selection":selection,"source_analysis":analysis,"delivery":delivery,"optional":optional,"bytes":total,"max_bytes":max_bytes,"task_sha256":digest(task),
           "compiler_sha256":compiler_identity(),"authorized":False}
     lock["context_sha256"]=digest(lock)
     if len(project.json_bytes(lock))>MAX_FILE:raise res.ContractError("Context lock exceeds metadata budget")
@@ -186,7 +192,7 @@ def capture(output,approved_digest):
     output=project.root_path(output)
     require_digest(approved_digest)
     lock=res.parse_yaml(project.read_bytes(output,"context-lock.json",MAX_FILE))
-    keys={"version","role","stage","manifest_sha256","snapshot","policy","references","artifacts","files","bytes","max_bytes","task_sha256","compiler_sha256","authorized","context_sha256","upstream","workflow","selection","delivery","optional"}
+    keys={"version","role","stage","manifest_sha256","snapshot","policy","references","artifacts","files","bytes","max_bytes","task_sha256","compiler_sha256","authorized","context_sha256","upstream","workflow","selection","source_analysis","delivery","optional"}
     if not isinstance(lock,dict) or set(lock)!=keys or type(lock["version"]) is not int or lock["version"]!=2 or lock["authorized"] is not False or lock["context_sha256"]!=approved_digest or digest({k:v for k,v in lock.items() if k!="context_sha256"})!=approved_digest:
         raise res.ContractError("Context lock mismatch")
     if lock["role"] not in ROLES or lock["delivery"] not in ("eager","progressive"):
@@ -211,8 +217,18 @@ def capture(output,approved_digest):
         if not isinstance(entry,dict) or set(entry)!={"path","source","sha256"} or not isinstance(entry["path"],str) or not entry["path"].startswith("_shared/") or entry["path"] in expected:
             raise res.ContractError("Invalid context reference")
         res.portable_path(entry["path"]);require_digest(entry["sha256"])
+        if not isinstance(entry["source"],str):raise res.ContractError("Invalid reference source")
+        res.portable_path(entry["source"])
         expected.add(entry["path"])
-    if not isinstance(lock["optional"],list) or any(not isinstance(p,str) or p not in {r["path"] for r in lock["references"]} for p in lock["optional"]) or len(set(lock["optional"]))!=len(lock["optional"]):
+    required={"_shared/"+d+".md" for d in ROLES[lock["role"]][1]}
+    if not required<=expected:raise res.ContractError("Missing role-required references")
+    for entry in lock["references"]:
+        if entry["path"] in required:
+            domain=entry["path"].split("/")[-1][:-3]
+            if entry["source"] not in (icm.DOMAINS[domain],icm.LEGACY[domain]):raise res.ContractError("Role reference provenance mismatch")
+        elif not __import__("re").fullmatch(r"_shared/extra-[0-9]{2}\.md",entry["path"]):
+            raise res.ContractError("Invalid additional reference path")
+    if not isinstance(lock["optional"],list) or any(not isinstance(p,str) or p not in {r["path"] for r in lock["references"]} for p in lock["optional"]) or len(set(lock["optional"]))!=len(lock["optional"]) or required.intersection(lock["optional"]):
         raise res.ContractError("Invalid optional reference inventory")
     if not isinstance(lock["artifacts"],list) or len(lock["artifacts"])>MAX_ARTIFACTS:
         raise res.ContractError("Invalid working artifact collection")
@@ -237,6 +253,7 @@ def capture(output,approved_digest):
         if "sha256:"+project.digest(raw)!=entry["sha256"] or len(raw)!=entry["bytes"]:
             raise res.ContractError("Context file changed")
         total+=len(raw)
+        if total>lock["max_bytes"]:raise res.ContractError("Context capture budget exceeded")
         content[name]=raw
     if set(content)!=expected or total!=lock["bytes"]:
         raise res.ContractError("Incomplete context file inventory")
@@ -258,7 +275,7 @@ def capture(output,approved_digest):
         allowed={p[len(prefix):] for p in expected|directories|{"context-lock.json"}
                  if p.startswith(prefix) and p!=directory and "/" not in p[len(prefix):] and p!="."}
         if actual!=allowed:raise res.ContractError("Unexpected context files")
-    task=res.parse_yaml(content[stage+"/task.json"])
+    task=validate_task(res.parse_yaml(content[stage+"/task.json"]))
     if digest(task)!=lock["task_sha256"] or task["snapshot"]!=lock["snapshot"] or task["policy"]!=lock["policy"]:
         raise res.ContractError("Task identity mismatch")
     for key in ("evidence","prior_findings"):
@@ -266,6 +283,11 @@ def capture(output,approved_digest):
             raise res.ContractError("Missing or unexpected working artifact")
     stage_inputs={k[6:]:a["sha256"] for a in lock["artifacts"] for k in a["kinds"] if k.startswith("stage:")}
     if stage_inputs!=task.get("stage_inputs",{}):raise res.ContractError("Stage input mismatch")
+    if lock["workflow"] is not None:
+        stage_def=next(s for s in lock["workflow"]["stages"] if s["id"]==stage)
+        if set(stage_inputs)!=set(stage_def["requires"]):raise res.ContractError("Workflow stage input mismatch")
+    elif stage_inputs:raise res.ContractError("Unexpected workflow stage inputs")
+    icm_upstream.validate_routes(lock,content)
     return lock,content,task
 
 def validate(output,approved_digest):
@@ -304,6 +326,7 @@ def walk(output,approved_digest):
     lock,content,_=capture(output,approved_digest)
     report=icm_upstream.walk(lock,content)
     report.update(context_sha256=approved_digest,role=lock["role"],
+                  artifacts=[{"path":a["path"],"kinds":a["kinds"],"sha256":a["sha256"]} for a in lock["artifacts"]],
                   required_inputs=[r["path"] for r in lock["references"] if r["path"] not in lock["optional"]]+[a["path"] for a in lock["artifacts"]],
                   optional_inputs=lock["optional"],
                   stage=lock["stage"],output=ROLES[lock["role"]][3],

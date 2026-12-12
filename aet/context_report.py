@@ -8,6 +8,25 @@ from html import escape
 from contracts import res
 from . import project,sandbox_policy as sp,context_workspace as cw
 
+def graph_svg(report):
+    inputs=report["required_inputs"]+report.get("optional_inputs",[])
+    height=max(260,52*len(inputs)+100)
+    parts=[f"<svg viewBox=\x270 0 960 {height}\x27 role=\x27img\x27 aria-label=\x27ICM entry, stage and input graph\x27>"]
+    def box(x,y,w,label,fill):
+        parts.append(f"<rect x=\x27{x}\x27 y=\x27{y}\x27 width=\x27{w}\x27 height=\x2742\x27 rx=\x278\x27 fill=\x27{fill}\x27 stroke=\x27#91a6bc\x27/>")
+        parts.append(f"<text x=\x27{x+10}\x27 y=\x27{y+26}\x27 font-size=\x2712\x27 fill=\x27#172b4d\x27>{escape(label)}</text>")
+    middle=height//2
+    for x,label in ((10,"AGENTS.md"),(175,"CONTEXT.md"),(340,report["stage"])):
+        box(x,middle-21,150,label,"#e8f0fb")
+    for x in (160,325):parts.append(f"<path d=\x27M{x} {middle} H{x+15}\x27 stroke=\x27#53799b\x27 fill=\x27none\x27/>")
+    for i,name in enumerate(inputs):
+        y=20+52*i
+        parts.append(f"<path d=\x27M490 {middle} H520 V{y+21} H550\x27 stroke=\x27#91a6bc\x27 fill=\x27none\x27/>")
+        label=name if len(name)<52 else name[:26]+\x27…\x27+name[-22:]
+        box(550,y,400,label,"#fff3db" if name in report.get("optional_inputs",[]) else "#e4f4ee")
+    parts.append("</svg>")
+    return "".join(parts)
+
 def render(report):
     route=" → ".join(report["route"])
     edges="".join("<li><code>"+escape(a)+"</code> → <code>"+escape(b)+"</code></li>" for a,b in report["edges"])
@@ -21,7 +40,7 @@ def render(report):
       "<body><h1>ICM workspace map</h1><p>Structural walk validated using pinned ICM Architect. Not a verification verdict.</p>"
       "<section><h2>Entry route</h2><p>"+escape(route)+"</p><p>Role: "+escape(report["role"])+" · Context bytes: "+str(report["bytes"])+" / "+str(report["max_bytes"])+"</p>"
       "<p><code>"+escape(report["context_sha256"])+"</code></p></section><section><h2>Reference graph</h2><ul>"+edges+
-      "</ul></section><section><h2>Required stage inputs</h2><ul>"+inputs+"</ul></section><section><h2>Markdown inventory</h2><table>"+nodes+
+      "</ul>"+graph_svg(report)+"<p>Blue: routing · Green: required input · Amber: optional input.</p></section><section><h2>Required stage inputs</h2><ul>"+inputs+"</ul></section><section><h2>Markdown inventory</h2><table>"+nodes+
       "</table></section><section><h2>Expected output</h2><p>"+escape(report["output"])+"</p><p>"+escape(report["status"])+"</p></section></body></html>").encode("utf-8")
 
 def write(root,workspace,digest,destination):

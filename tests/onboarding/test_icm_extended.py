@@ -26,6 +26,11 @@ class ExtendedICM(unittest.TestCase):
         self.assertEqual(identity["commit"],upstream.COMMIT)
         self.assertEqual(set(data),upstream.INVENTORY)
         self.assertIn(b"MIT License",data["LICENSE"])
+        destination=self.parent/"icm-architect"
+        self.assertEqual(upstream.export(self.root,destination,identity["content_sha256"])["directory"],str(destination))
+        self.assertEqual((destination/"SKILL.md").read_bytes(),data["SKILL.md"])
+        with self.assertRaises(res.ContractError):upstream.export(self.root,self.parent/"wrong",identity["content_sha256"])
+        with self.assertRaises(res.ContractError):upstream.export(self.root,destination,"bad")
         plan=cw.plan(self.root,"explorer",self.task,template="exploration",stage_id="01_explore")
         output=self.parent/"view"
         cw.prepare(self.root,"explorer",self.task,[],32768,output,plan["context_sha256"],template="exploration",stage_id="01_explore")
@@ -108,7 +113,7 @@ class ExtendedICM(unittest.TestCase):
         with self.assertRaises(res.ContractError):cw.prepare(self.root,"implementer",self.task,[],32768,self.parent/"stale",spec["context_sha256"],**opts)
         # Unknown/unmapped paths conservatively retain all role-matched references.
         self.assertEqual(len(workflow.select(self.bundle,v,"02_implement","implementer",["unknown"])[1]),2)
-        self.assertEqual(workflow.select(self.bundle,v,"02_implement","implementer",["web/main.py"])[1],["web.md"])
+        self.assertEqual(workflow.select(self.bundle,v,"02_implement","implementer",["app/main.py"])[1],["web.md"])
         invalid=copy.deepcopy(v);invalid["references"][0]["components"]=["unknown"]
         with self.assertRaises(res.ContractError):workflow.select(self.bundle,invalid,"02_implement","implementer",[])
     def test_progressive_delivery_boundaries(self):
@@ -167,6 +172,11 @@ class ExtendedICM(unittest.TestCase):
         self.assertIn("web/main.py",result["incomplete"])
         self.assertIn("web/invalid.py",result["incomplete"])
         self.assertTrue(result["unresolved"])
+        self.assertEqual(da.validate(self.root,result),result)
+        with self.assertRaises(res.ContractError):da.validate(self.root,dict(result,analysis_sha256="bad"))
+        (db/"data.py").write_text("VALUE=43")
+        with self.assertRaises(res.ContractError):da.validate(self.root,result)
+        (db/"data.py").write_text("VALUE=42\n")
         report=context_map.impact(self.bundle,["db/data.py"],analysis=result)
         self.assertIn("web/main.py",report["observed_dependents"])
         self.assertEqual(report["mandatory_checks"]["full"],["integration","unit"])
@@ -195,6 +205,8 @@ class ExtendedICM(unittest.TestCase):
                 code=cli.main(["--project",str(self.root),*args])
             return code,json.loads(out.getvalue()) if out.getvalue() else None
         self.assertEqual(call("icm","upstream")[1]["commit"],upstream.COMMIT)
+        self.assertEqual(call("icm","workflow","--template","bugfix")[1]["stages"][2]["controller_owned"],True)
+        self.assertEqual(call("icm","upstream","--apply")[0],2)
         self.assertEqual(call("icm","analyze")[0],2)
         self.assertEqual(call("context","plan")[0],2)
         args=["--role","explorer","--task",str(self.task),"--template","exploration","--stage","01_explore"]

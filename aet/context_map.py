@@ -42,6 +42,11 @@ def impact(bundle,paths,*,analysis=None):
             dependents=expanded
         observed=sorted(dependents-changed_files)
         affected.update(c["id"] for c in components if any(c["path"]=="." or sp.overlap(f,c["path"]) for f in observed))
+        if dependencies["status"]=="confirmed":
+            while True:
+                expanded=affected|{edge["from"] for edge in dependencies["value"] if edge["to"] in affected}
+                if expanded==affected:break
+                affected=expanded
     checks=bundle["verification"]["checks"]
     available=checks["value"] or []
     return {"version":1,"manifest_sha256":digest(bundle),"changed":matched,"unmapped":[p for p in paths if not matched[p]],

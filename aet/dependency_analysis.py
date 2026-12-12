@@ -10,7 +10,8 @@ import hashlib
 from importlib.resources import files
 import json
 import os
-from pathlib import Path,PurePosixPath
+import re
+from pathlib import Path
 import posixpath
 import shutil
 import subprocess
@@ -145,9 +146,32 @@ def analyze(root,paths,*,python_roots=(".",),typescript_archive=None):
                 if len(targets)>1:incomplete.append(path)
             if len(edges)+len(unresolved)>8192:raise res.ContractError("Dependency graph edge budget exceeded")
     result={"version":1,"files":{p:"sha256:"+project.digest(s.encode()) for p,s in sorted(sources.items())},
-            "python_roots":list(python_roots),"typescript_version":TS_VERSION if ts else None,"edges":edges,
+            "python_roots":list(python_roots),"typescript_version":TS_VERSION if ts else None,
+            "typescript_integrity":"sha512-"+TS_INTEGRITY if ts else None,"edges":edges,
             "unresolved":unresolved,"incomplete":sorted(set(incomplete)),"authorized":False,
             "limitations":["Explicit inventory only; not a complete runtime dependency graph.",
              "Python dynamic imports, TS aliases, external packages and unresolved imports are not resolved."]}
     result["analysis_sha256"]="sha256:"+project.digest(project.json_bytes(result))
     return result
+
+
+def validate(root,report):
+    """Reject stale or malformed analysis before using it for context selection."""
+    keys={"version","files","python_roots","typescript_version","typescript_integrity","edges","unresolved","incomplete","authorized","limitations","analysis_sha256"}
+    if not isinstance(report,dict) or set(report)!=keys or type(report["version"]) is not int or report["version"]!=1 or report["authorized"] is not False:
+        raise res.ContractError("Invalid dependency analysis")
+    expected="sha256:"+project.digest(project.json_bytes({k:v for k,v in report.items() if k!="analysis_sha256"}))
+    if report["analysis_sha256"]!=expected:raise res.ContractError("Dependency analysis digest mismatch")
+    if not isinstance(report["files"],dict):raise res.ContractError("Invalid analysis inventory")
+    current=capture(project.root_path(root),list(report["files"]))
+    if {p:"sha256:"+project.digest(s.encode()) for p,s in current.items()}!=report["files"]:
+        raise res.ContractError("Dependency analysis stale")
+    inventory=set(current)
+    if not isinstance(report["edges"],list) or not isinstance(report["unresolved"],list) or len(report["edges"])+len(report["unresolved"])>8192:
+        raise res.ContractError("Invalid analysis edges")
+    for e in report["edges"]:
+        if not isinstance(e,dict) or set(e)!={"from","to","specifier","line","kind"} or e["from"] not in inventory or e["to"] not in inventory or type(e["line"]) is not int or e["line"]<1:
+            raise res.ContractError("Invalid resolved import edge")
+    if not isinstance(report["incomplete"],list) or any(p not in inventory for p in report["incomplete"]):
+        raise res.ContractError("Invalid analysis incomplete inventory")
+    return report
