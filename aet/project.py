@@ -8,10 +8,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import re
 import stat
 import tempfile
+from filelock import FileLock, Timeout
+import tomli
 
 from contracts import res
 from contracts.res import ContractError
@@ -137,10 +138,46 @@ def discover(root, locations=(".",)):
                                            "component":None,"command":{"argv":[name,"run",script],"cwd":location,"timeout_seconds":300},
                                            "kind":kind,"profiles":["quick","full"] if quick else ["full"],
                                            "runtime_ids":[rid],"service_ids":[]})
-        if any(prefix+n in facts for n in ("pyproject.toml","requirements.txt","uv.lock","poetry.lock")):
-            hints.append({"location": location, "kind": "python",
-                          "lockfiles": [n for n in ("requirements.lock","requirements.txt","uv.lock","poetry.lock")
-                                        if prefix+n in facts]})
+        if any(prefix+n in facts for n in ("pyproject.toml","requirements.txt","requirements.lock","uv.lock","poetry.lock")):
+            py_locks=[n for n in ("requirements.lock","requirements.txt","uv.lock","poetry.lock") if prefix+n in facts]
+            settings={}
+            if prefix+"pyproject.toml" in facts:
+                try:
+                    settings=tomli.loads(read_bytes(root,prefix+"pyproject.toml",res.MAX_BYTES).decode("utf-8"))
+                except (ValueError,UnicodeError) as exc:
+                    raise ContractError("Invalid pyproject.toml") from exc
+            tools=settings.get("tool",{})
+            if not isinstance(tools,dict):
+                raise ContractError("Invalid Python tool configuration")
+            declarations=[]
+            for tool,field in (("uv","required-version"),("poetry","requires-poetry")):
+                candidate=tools.get(tool,{})
+                if isinstance(candidate,dict) and isinstance(candidate.get(field),str):
+                    v=candidate[field].removeprefix("==")
+                    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",v):
+                        declarations.append((tool,v))
+            aet=tools.get("aet",{})
+            explicit=aet.get("package-manager") if isinstance(aet,dict) else None
+            if isinstance(explicit,str) and re.fullmatch(r"(pip|uv|poetry)@[0-9]+\.[0-9]+\.[0-9]+",explicit):
+                declarations.append(tuple(explicit.split("@")))
+            version=read_bytes(root,prefix+".python-version",256).decode().strip() if prefix+".python-version" in facts else ""
+            hints.append({"location":location,"kind":"python","lockfiles":py_locks,
+                          "runtime_version":version or None,"manager_candidates":[list(d) for d in sorted(set(declarations))]})
+            if len(set(declarations))==1 and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",version):
+                name,mv=declarations[0]
+                accepted={"pip":{"requirements.lock","requirements.txt"},"uv":{"uv.lock"},"poetry":{"poetry.lock"}}[name]
+                matching=[n for n in py_locks if n in accepted]
+                if len(matching)==1:
+                    rid=f"python-{len(runtimes)+1}"
+                    runtimes.append({"id":rid,"kind":"python","version":version,
+                                     "package_manager":{"name":name,"version":mv,"lockfile":prefix+matching[0]}})
+                    for tool,kind,tail in (("pytest","unit",[]),("ruff","lint",["check","."]),("mypy","type",["."])):
+                        if tool not in tools:
+                            continue
+                        invocation=(["python","-m",tool] if name=="pip" else [name,"run",tool])+tail
+                        checks.append({"id":f"check-{len(checks)+1}","name":tool,"component":None,
+                                       "command":{"argv":invocation,"cwd":location,"timeout_seconds":300},
+                                       "kind":kind,"profiles":["quick","full"],"runtime_ids":[rid],"service_ids":[]})
         if any(prefix+n in facts for n in ("compose.yaml","docker-compose.yml","Dockerfile")):
             hints.append({"location": location,"kind":"service-config","review_required":True})
     if "engineering.json" in facts:
@@ -149,9 +186,9 @@ def discover(root, locations=(".",)):
     else:
         migration = None
         if runtimes:
-            bundle["environment"]["runtimes"] = proposed(runtimes, "Explicit Node version, packageManager and matching lockfile in discovery sources")
+            bundle["environment"]["runtimes"] = proposed(runtimes, "Explicit runtime and manager version declarations with matching lockfiles in discovery sources")
         if checks:
-            bundle["verification"]["checks"] = proposed(checks, "Named package.json scripts; prerequisites and service dependencies unconfirmed")
+            bundle["verification"]["checks"] = proposed(checks, "Named package scripts or Python tool configuration; prerequisites and service dependencies unconfirmed")
     res.validate(bundle)
     return {"bundle": bundle, "sources": facts, "hints": hints,
             "locations": sorted(set(locations)), "legacy": migration,
@@ -160,6 +197,9 @@ def discover(root, locations=(".",)):
 
 def load(root):
     root = root_path(root)
+    from . import transactions
+    if transactions.pending(root):
+        raise ContractError("Pending transaction; run aet recover")
     for d in res.DOMAINS:
         path_at(root, f"{BASE}/{d}.yaml")
     return res.load_bundle(root)
@@ -190,14 +230,10 @@ def atomic_write(path, data, expected=None):
 def edit_lock(root):
     lock = path_at(root, ".aet-edit.lock")
     try:
-        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError as exc:
-        raise ContractError("Another edit or stale lock exists; inspect before removing") from exc
-    try:
-        os.close(fd)
-        yield
-    finally:
-        lock.unlink()
+        with FileLock(str(lock), timeout=0):
+            yield
+    except Timeout as exc:
+        raise ContractError("Another managed edit is active") from exc
 
 
 def json_bytes(value):
@@ -217,6 +253,9 @@ def initialize(root, proposal, *, apply=False):
     root = root_path(root)
     bundle = proposal["bundle"]
     res.validate(bundle)
+    from . import transactions
+    if transactions.pending(root):
+        raise ContractError("Pending transaction; run aet recover")
     dest = path_at(root, BASE)
     if dest.exists():
         raise ContractError("Engineering directory already exists; use validate/docs sync")
@@ -226,29 +265,27 @@ def initialize(root, proposal, *, apply=False):
               [f"{BASE}/discovery.json"], "readme_changed": new != old, "applied": False}
     if not apply:
         return output
-    with edit_lock(root):
-        if dest.exists() or readme_bytes(root) != old:
-            raise ContractError("Repository changed since planning")
-        if proposal["locations"] and discover(root, proposal["locations"])["sources"] != proposal["sources"]:
-            raise ContractError("Discovery sources changed since planning")
-        staging = Path(tempfile.mkdtemp(prefix=".aet-init-", dir=root))
-        installed = False
-        try:
-            for d in res.DOMAINS:
-                (staging / f"{d}.yaml").write_bytes(json_bytes(bundle[d]))
-            baseline = {k: proposal[k] for k in ("sources","locations")}
-            (staging / "discovery.json").write_bytes(json_bytes(baseline))
-            os.rename(staging, dest)
-            installed = True
-            atomic_write(root/"README.md", new, old)
-        except BaseException:
-            if installed:
-                shutil.rmtree(dest)
-            raise
-        finally:
-            if staging.exists():
-                shutil.rmtree(staging)
-        output["applied"] = True
+    from . import transactions
+    started=False
+    try:
+        with edit_lock(root):
+            if transactions.pending(root) or dest.exists() or readme_bytes(root) != old:
+                raise ContractError("Repository changed or recovery pending")
+            if proposal["locations"] and discover(root, proposal["locations"])["sources"] != proposal["sources"]:
+                raise ContractError("Discovery sources changed since planning")
+            entries={f"{BASE}/{d}.yaml":(None,json_bytes(bundle[d])) for d in res.DOMAINS}
+            baseline={k:proposal[k] for k in ("sources","locations")}
+            entries[f"{BASE}/discovery.json"]=(None,json_bytes(baseline))
+            entries["README.md"]=(old,new)
+            started=True
+            transactions.commit_locked(root,entries,create_directory=True)
+            output["applied"]=True
+    except BaseException:
+        # A normal exception leaves an explicitly recoverable journal; roll back
+        # when possible, but never destroy divergent user content.
+        if started and transactions.pending(root):
+            transactions.recover(root,apply=True)
+        raise
     return output
 
 

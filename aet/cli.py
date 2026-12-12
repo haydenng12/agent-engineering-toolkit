@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 from contracts import res
-from . import project, adapters
+from . import project, adapters, transactions, questionnaire
 
 
 def verify_plan(root, mode):
@@ -54,6 +54,11 @@ def main(argv=None):
         if name!="discover":
             p.add_argument("--apply",action="store_true")
     sub.add_parser("validate")
+    recovery=sub.add_parser("recover")
+    recovery.add_argument("--apply",action="store_true")
+    questions=sub.add_parser("configure")
+    questions.add_argument("--answers",type=Path,help="JSON answers file instead of interactive prompts")
+    questions.add_argument("--apply",action="store_true")
     doctor=sub.add_parser("doctor")
     doctor.add_argument("--operation",choices=["docs","verify","services","review","release"],default="verify")
     docs=sub.add_parser("docs")
@@ -94,6 +99,10 @@ def main(argv=None):
             result=proposal if args.action=="discover" else {
                 **project.initialize(root,proposal,apply=args.apply),
                 "hints":proposal["hints"],"authorized":False}
+        elif args.action=="recover":
+            result=transactions.recover(root,apply=args.apply)
+        elif args.action=="configure":
+            result=questionnaire.configure(root,args.answers,apply=args.apply)
         elif args.action=="validate":
             project.load(root)
             result={"valid":True,"authorized":False}

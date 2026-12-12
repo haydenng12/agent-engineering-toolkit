@@ -54,7 +54,8 @@ class ProjectTests(unittest.TestCase):
                 project.initialize(self.root,proposal,apply=True)
         self.assertFalse((self.root/".engineering").exists())
         self.assertEqual((self.root/"README.md").read_text(),"existing")
-        self.assertFalse((self.root/".aet-edit.lock").exists())
+        with project.edit_lock(self.root):
+            pass
     def test_source_change_and_new_source(self):
         self.node()
         proposal=project.discover(self.root,["app"])
@@ -86,10 +87,10 @@ class ProjectTests(unittest.TestCase):
         for name in ("../escape","C:/path","a//b","/etc"):
             with self.assertRaises(res.ContractError):
                 project.path_at(self.root,name)
-        self.write(".aet-edit.lock","existing")
-        with self.assertRaises(res.ContractError):
-            with project.edit_lock(self.root):
-                self.fail("lock should block")
+        with project.edit_lock(self.root):
+            with self.assertRaises(res.ContractError):
+                with project.edit_lock(self.root):
+                    self.fail("lock should block")
     def test_bad_discovery_inputs(self):
         self.write("package.json",'{"scripts":{},"scripts":{}}')
         with self.assertRaises(res.ContractError):
