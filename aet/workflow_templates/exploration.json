@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "Codebase exploration",
+  "stages": [
+    {
+      "id": "01_explore",
+      "role": "explorer",
+      "guidance": "Record inferred project facts with source evidence.",
+      "requires": []
+    }
+  ],
+  "references": []
+}
