@@ -78,6 +78,10 @@ def main(argv=None):
     field.add_argument("--reason")
     field.add_argument("--apply",action="store_true")
     sub.add_parser("compatibility")
+    harness=sub.add_parser("harness")
+    harness.add_argument("operation",choices=["list","plan"])
+    harness.add_argument("--profiles",type=Path,required=True,help="Explicit operator-owned file outside the project")
+    harness.add_argument("--role",choices=["implementer","reviewer"],default="implementer")
     verify=sub.add_parser("verify")
     mode=verify.add_mutually_exclusive_group()
     mode.add_argument("--quick",action="store_const",const="quick",dest="mode")
@@ -89,6 +93,21 @@ def main(argv=None):
         root=args.project
         if args.action=="compatibility":
             result=adapters.MATRIX
+        elif args.action=="harness":
+            from .harness_registry import Registry, load_profiles
+            from .harness_contract import Mode
+            from .harness import Role
+            registry=Registry(load_profiles(args.profiles,root))
+            result={"profiles":registry.describe(),"authorized":False,"execution":"disabled until supervisor and live adapters"}
+            if args.operation=="plan":
+                bundle=project.load(root)
+                record=bundle["review"][args.role]
+                if record["status"]!="confirmed":
+                    raise res.ContractError("Harness role declaration not confirmed")
+                selection=record["value"]
+                profile=registry.select(selection["adapter"],Role(args.role),selection["model"],Mode.MANAGED)
+                result.update(profile=profile.name,adapter=profile.adapter,model=selection["model"],
+                              ready_for_planning=False,blockers=["No live adapter or trusted sandbox"])
         elif args.action in ("init","onboard","discover"):
             if args.action=="init":
                 proposal=project.discover(root,["."])

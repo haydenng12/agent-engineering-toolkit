@@ -1,0 +1,149 @@
+"""Generic ACP v1 mapping over an injected SDK connection.
+
+No process launch, credentials, raw JSON-RPC framing, or filesystem tool execution.
+The future supervisor supplies a connection created with the official ACP SDK.
+"""
+from typing import Protocol
+import json
+
+from contracts.res import ContractError
+from .harness_contract import (Session, Event, Result, validate_request, validate_result,
+                               require_text, require_int)
+from .harness_payloads import parse_payload
+from .harness import Outcome
+
+class Connection(Protocol):
+    async def request(self, method: str, params: dict) -> dict: ...
+    async def notify(self, method: str, params: dict) -> None: ...
+    async def close(self) -> None: ...
+
+def cancelled_permission():
+    return {"outcome":{"outcome":"cancelled"}}
+
+def model_option(response):
+    options=response.get("configOptions")
+    if not isinstance(options,list) or any(not isinstance(o,dict) for o in options):
+        raise ContractError("ACP model configuration unavailable")
+    candidates=[o for o in options if o.get("category")=="model" and o.get("type")=="select"]
+    if len(candidates)!=1:
+        raise ContractError("ACP model selection ambiguous or absent")
+    option=candidates[0]
+    require_text(option.get("id"),"ACP config ID")
+    require_text(option.get("currentValue"),"ACP current model")
+    return option
+
+class ACPAdapter:
+    """Single fresh session per connection; callback supplied by SDK bridge.
+
+    This mapping is tested with a scripted connection only. No live bridge yet.
+    """
+    def __init__(self, connection, cwd):
+        self.connection=connection
+        self.cwd=require_text(cwd,"supervisor working directory",4096)
+        self.request=None
+        self.session=None
+        self._events=[]
+        self._chunks=[]
+        self._bytes=0
+        self._state="new"
+    def _require(self,session,states):
+        if session!=self.session or self._state not in states:
+            raise ContractError("ACP session or lifecycle mismatch")
+    async def start(self,request):
+        validate_request(request)
+        if self._state!="new":
+            raise ContractError("ACP adapter cannot reuse a session")
+        self._state="starting"
+        self.request=request
+        info=await self.connection.request("initialize",{
+            "protocolVersion":1,"clientCapabilities":{},
+            "clientInfo":{"name":"aet","version":"0.1.0"}})
+        if type(info.get("protocolVersion")) is not int or info["protocolVersion"]!=1:
+            raise ContractError("Unsupported ACP protocol version")
+        reply=await self.connection.request("session/new",{"cwd":self.cwd,"mcpServers":[]})
+        sid=require_text(reply.get("sessionId"),"ACP session identity")
+        self.session=Session(request.request_id,sid)
+        option=model_option(reply)
+        if option["currentValue"]!=request.model:
+            values=option.get("options")
+            if not isinstance(values,list) or any(not isinstance(o,dict) for o in values):
+                raise ContractError("ACP model choices malformed")
+            flat=[]
+            for value in values:
+                if "options" in value:
+                    group=value["options"]
+                    if not isinstance(group,list) or any(not isinstance(o,dict) for o in group):
+                        raise ContractError("ACP model group malformed")
+                    flat.extend(group)
+                else:
+                    flat.append(value)
+            if request.model not in [o.get("value") for o in flat]:
+                raise ContractError("Requested ACP model unavailable")
+            changed=await self.connection.request("session/set_config_option",
+                       {"sessionId":sid,"configId":option["id"],"value":request.model})
+            if model_option(changed)["currentValue"]!=request.model:
+                raise ContractError("ACP model selection not confirmed")
+        self._state="ready"
+        return self.session
+    def update(self,params):
+        if self._state not in {"prompting","cancelling"} or self.session is None or params.get("sessionId")!=self.session.provider_session_id:
+            raise ContractError("Unexpected ACP update")
+        update=params.get("update")
+        if not isinstance(update,dict):
+            raise ContractError("Invalid ACP update")
+        kind=require_text(update.get("sessionUpdate"),"ACP update kind",128)
+        if len(self._events)>=4096:
+            raise ContractError("ACP event budget exceeded")
+        # Never expose thought streams, tool arguments, remote URIs or permission text.
+        text=""
+        if kind=="agent_message_chunk":
+            content=update.get("content")
+            if not isinstance(content,dict) or content.get("type")!="text":
+                raise ContractError("Non-text output not supported by this adapter")
+            text=content.get("text")
+            if not isinstance(text,str):
+                raise ContractError("Invalid ACP text chunk")
+            self._bytes+=len(text.encode("utf-8"))
+            if self._bytes>1024*1024:
+                raise ContractError("ACP output budget exceeded")
+            self._chunks.append(text)
+        self._events.append(Event(self.session.provider_session_id,len(self._events)+1,kind,text))
+    def events(self,session,*,after,limit):
+        self._require(session,{"ready","prompting","cancelling","finished"})
+        require_int(after,"event cursor")
+        require_int(limit,"event limit",1,1000)
+        return tuple(self._events[after:after+limit])
+    async def prompt(self,session):
+        self._require(session,{"ready"})
+        self._state="prompting"
+        req=self.request
+        from .harness_payloads import schema
+        prompt=json.dumps({"task":req.context.task,"role":req.role.value,
+                           "criteria":req.context.criteria,"documents":req.context.documents,
+                           "evidence":req.context.evidence,"prior_findings":req.context.prior_findings,
+                           "output_schema":schema()},ensure_ascii=True)
+        reply=await self.connection.request("session/prompt",{"sessionId":session.provider_session_id,
+                      "prompt":[{"type":"text","text":prompt}]})
+        stop=reply.get("stopReason")
+        outcome={"end_turn":Outcome.COMPLETED,"cancelled":Outcome.CANCELLED,
+                 "max_tokens":Outcome.FAILED,"max_turn_requests":Outcome.FAILED,
+                 "refusal":Outcome.FAILED}.get(stop)
+        if outcome is None:
+            raise ContractError("Unknown ACP stop reason")
+        if self._state=="cancelling" and outcome is not Outcome.CANCELLED:
+            raise ContractError("ACP cancellation not confirmed")
+        self._state="finished"
+        # usage_update.used is context occupancy, not cumulative billed tokens.
+        # ACP has no general hard-budget guarantee. Leave usage unknown.
+        payload=parse_payload("".join(self._chunks)) if outcome is Outcome.COMPLETED else None
+        return validate_result(req,session,Result(req.request_id,session.provider_session_id,req.snapshot,outcome,payload))
+    async def cancel(self,session):
+        self._require(session,{"prompting","cancelling"})
+        if self._state=="prompting":
+            self._state="cancelling"
+            await self.connection.notify("session/cancel",{"sessionId":session.provider_session_id})
+    async def close(self,session):
+        self._require(session,{"ready","prompting","cancelling","finished","starting","closed"})
+        if self._state!="closed":
+            await self.connection.close()
+            self._state="closed"
