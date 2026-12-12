@@ -128,3 +128,39 @@ class RealEnvironmentTests(unittest.TestCase):
     def test_wrong_dependency_hash_fails(self):
         (self.root/"app/requirements.lock").write_text("fixture-dep==1.0.0 --hash=sha256:"+"0"*64+"\n")
         self.assertFalse(self.run_env("full")["clean"])
+
+    def test_other_offline_managers(self):
+        import base64
+        import dataclasses
+        import subprocess
+        from unittest.mock import patch
+        for key,name,version,lock in (("pnpm","pnpm","9.15.9","pnpm-lock.yaml"),
+            ("yarn-classic","yarn","1.22.22","yarn.lock"),("yarn-modern","yarn","4.6.0","yarn.lock"),
+            ("uv","uv","0.7.22","uv.lock"),("poetry","poetry","2.1.3","poetry.lock")):
+            with self.subTest(manager=key):
+                # The only non-AET Docker invocation generates known synthetic lockfiles
+                # from the approved CI fixture image, without mounts or network.
+                raw=subprocess.check_output(["docker","run","--rm","--network=none","--user","65532:65532",
+                    "--cap-drop=ALL","--security-opt=no-new-privileges","--read-only","--tmpfs","/tmp:rw,nosuid,nodev,size=256m,uid=65532,gid=65532",
+                    "--entrypoint","/usr/local/bin/python",IMAGE,"/opt/aet/manager_fixture.py",key],timeout=90)
+                files=json.loads(raw)
+                location=self.root/"app"/key
+                location.mkdir()
+                for path,data in files.items():
+                    target=location/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(base64.b64decode(data))
+                bundle=project.load(self.root)
+                kind="node" if key in ("pnpm","yarn-classic","yarn-modern") else "python"
+                bundle["environment"]["runtimes"]["value"]=[{"id":kind,"kind":kind,"version":"22.14.0" if kind=="node" else "3.12.10",
+                    "package_manager":{"name":name,"version":version,"lockfile":f"app/{key}/{lock}"}}]
+                bundle["environment"]["setup"]["value"]=[]
+                bundle["environment"]["services"]["value"]=[]
+                for check in bundle["verification"]["checks"]["value"]:
+                    check["runtime_ids"]=[kind];check["service_ids"]=[]
+                    check["command"]={"cwd":f"app/{key}","timeout_seconds":30,
+                        "argv":["node","-e","if(require('fixture-local')!==42)process.exit(1)"] if kind=="node" else ["python","-c","import fixture_dep;assert fixture_dep.VALUE==42"]}
+                grant=dataclasses.replace(self.grant,files=tuple(f"app/{key}/{p}" for p in files),writable=(f"app/{key}",))
+                with patch("aet.environment.project.load",return_value=bundle):
+                    spec=e.plan(self.root,grant,"quick")
+                    result=e.run(self.root,self.state,grant,"quick",spec["plan_sha256"])
+                    print("Manager observation",key,json.dumps(result),flush=True)
+                    self.assertTrue(result["clean"],result)

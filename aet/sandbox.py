@@ -457,6 +457,8 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                 create_uncertain=True
                 work_grant,network,descriptors=start_services(backend,name,grant,sidecars,remaining,watchdog)
                 argv=command(argv_factory(descriptors))
+                if watchdog.proc.poll() is not None:
+                    raise res.ContractError("Service watchdog stopped before workload creation")
             create_uncertain=True
             backend.require(create_args(name,work_grant,snapshot,argv,channel is not None,export,network),timeout=min(15,remaining()))
             create_uncertain=False

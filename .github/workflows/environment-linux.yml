@@ -30,4 +30,10 @@ jobs:
           docker build --pull -t aet-env-fixture fixtures/environment
           docker image inspect aet-env-fixture --format '{{.Id}}'
           echo "AET_ENVIRONMENT_TEST_IMAGE=$(docker image inspect aet-env-fixture --format '{{.Id}}')" >> "$GITHUB_ENV"
-      - run: python -m unittest discover -s tests/environment_real -v
+      - name: Focused environment controller coverage
+        run: python -m coverage run --branch --include="aet/environment.py,aet/environment_sidecars.py,aet/environment_compose.py,aet/environment_mock.py" -m unittest discover -s tests/onboarding -p test_environment.py -v
+      - name: Real environment tests
+        run: python -m coverage run --append --branch --include="aet/environment.py,aet/environment_sidecars.py,aet/environment_compose.py,aet/environment_mock.py" -m unittest discover -s tests/environment_real -v
+      - run: python -m coverage report -m
+      - run: python -m coverage json -o coverage-environment.json
+      - run: python tests/environment_real/check_coverage.py
