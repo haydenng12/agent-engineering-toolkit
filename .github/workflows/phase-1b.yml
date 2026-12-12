@@ -1,8 +1,12 @@
 name: Phase 1B compatibility
 on:
   pull_request:
+    branches: [main]
   push:
   workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -21,8 +25,9 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install -r requirements-runtime.txt coverage==7.10.7
-      - run: python -m pip install --no-deps .
+      - run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-runtime.lock -r requirements-build.lock
+      - run: python -m pip install --no-deps --no-build-isolation .
       - run: python -m pip check
       - run: python -m coverage run --branch --include="aet/*" -m unittest discover -s tests/onboarding -v
       - run: python -m coverage report -m
@@ -64,8 +69,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - run: python -m pip install -r requirements-runtime.txt
-      - run: python -m pip install --no-deps .
+      - run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-runtime.lock -r requirements-build.lock
+      - run: python -m pip install --no-deps --no-build-isolation .
       - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager npm --version ${{ matrix.npm }}
       - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager pnpm --version ${{ matrix.pnpm }}
       - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager yarn-classic --version ${{ matrix.classic }}
@@ -85,8 +91,9 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install -r requirements-runtime.txt
-      - run: python -m pip install --no-deps .
+      - run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-runtime.lock -r requirements-build.lock
+      - run: python -m pip install --no-deps --no-build-isolation .
       - run: >-
           python -m pip download --only-binary=:all: --no-deps -d wheelhouse pip==25.1.1
       - run: python tests/compatibility/python_real.py --manager pip

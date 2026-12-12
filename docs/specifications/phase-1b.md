@@ -4,9 +4,9 @@ Status: implementation candidate, not an execution sandbox. All project commands
 
 ## User workflow
 
-Install from a reviewed checkout with Python 3.10/3.12:
-    python -m pip install -r requirements-runtime.txt
-    python -m pip install --no-deps .
+Install from a reviewed checkout with Python 3.10–3.13:
+    python -m pip install --require-hashes --only-binary=:all: -r requirements-runtime.lock -r requirements-build.lock
+    python -m pip install --no-deps --no-build-isolation .
 
 Use aet --project PATH before the subcommand.
 - init (preview) / init --apply: create six unknown-filled domain files and generated README.
@@ -24,11 +24,11 @@ For fields not discovered, edit the YAML record with confirmed typed value, prov
 
 ## Candidate compatibility matrix
 
-Exact pins, not arbitrary version ranges or claims of latest support. The candidate matrix is machine-readable in aet/compatibility.json. Test two versions per Node package-manager family on Windows/macOS/Linux with Node 22.14.0; test Python 3.10/3.12 with pip, uv and Poetry; the exact candidate patch versions reflect observed Phase 1A runner availability (3.10.11/3.10.22 and 3.12.10/3.12.16). CI selects installed minor series, records actual interpreter, and the adapter rejects unlisted exact patches. Unsupported exact versions fail closed. npm/pnpm/Yarn tests provision the real CLI, generate lockfiles in disposable fixtures, reinstall using locked mode, exercise successful and failing scripts, test local dependencies and workspaces, and reject missing dependencies without changing lockfiles. Python fixtures cover pip hash validation, uv and Poetry locked project setup and failure behavior. Check actual CI logs before advertising support. Version resolution is an exact declared pin, not automatic installation of arbitrary versions. Toolchain acquisition and execution inside sandbox will be implemented in 1C. Runtime manifest package_manager name for both Yarn generations is yarn; version selects the generation.
+Exact pins, not arbitrary version ranges or claims of latest support. The candidate matrix is machine-readable in aet/compatibility.json. Test two versions per Node package-manager family on Windows/macOS/Linux with Node 22.11.0, 22.14.0 and 24.11.1; test Python 3.10–3.13 with pip, uv and Poetry. Exact patch versions are drawn from the 12 successful wheel collection jobs; CI records actual versions and rejects unlisted exact patches. Unsupported exact versions fail closed. npm/pnpm/Yarn tests provision the real CLI, generate lockfiles in disposable fixtures, reinstall using locked mode, exercise successful and failing scripts, test local dependencies and workspaces, and reject missing dependencies without changing lockfiles. Python fixtures cover pip hash validation, uv and Poetry locked project setup and failure behavior. Check actual CI logs before advertising support. Version resolution is an exact declared pin, not automatic installation of arbitrary versions. Toolchain acquisition and execution inside sandbox will be implemented in 1C. Runtime manifest package_manager name for both Yarn generations is yarn; version selects the generation.
 
 ## Dependencies and provenance
 
-Use setuptools, jsonschema, PyYAML and coverage rather than custom packaging/parsing/testing. Runtime dependencies are exact-version pinned in requirements-runtime.txt, including transitive dependencies. Build dependencies are exact pinned in pyproject.toml. CI verifies pip check and installed CLI outside checkout. This is not a hash-locked multi-platform wheel supply chain: registry trust, reviewed distribution hashes, signing and sandboxed provisioning remain outstanding. Never claim candidate CI is independently protected evidence.
+Use setuptools, jsonschema, PyYAML and coverage rather than custom packaging/parsing/testing. Runtime dependencies are exact-version pinned in requirements-runtime.txt, including transitive dependencies. Build dependencies are exact pinned in pyproject.toml. CI verifies pip check and installed CLI outside checkout. Runtime and build/test dependencies now have committed wheel SHA-256 allowlists, collected from 12 real platform/interpreter jobs. Strict installation requires these hashes and disallows source distributions; it does not fetch build dependencies implicitly. See docs/compatibility/wheel-lock-provenance.json. Initial collection trusts PyPI/TLS and CI runners; this does not prove publisher authenticity or independently protected policy. Real package-manager tooling used in compatibility jobs is separately pinned, not included in the toolkit wheel lock; production provisioning and distribution provenance belong to 1C/1E. Never claim candidate CI is independently protected evidence.
 
 ## Acceptance and limits
 

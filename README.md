@@ -8,3 +8,7 @@ Read the [specification and reference implementation guide](docs/specifications/
 ## Phase 1B CLI
 
 See [onboarding and portable execution planning](docs/specifications/phase-1b.md) for installation, commands, compatibility and limitations.
+
+### Locked development install
+
+From the repository checkout, run `python -m pip install --require-hashes --only-binary=:all: -r requirements-runtime.lock -r requirements-build.lock`, then `python -m pip install --no-deps --no-build-isolation .`. See the Phase 1B specification for platforms and provenance limitations. Do not regenerate locks silently.
