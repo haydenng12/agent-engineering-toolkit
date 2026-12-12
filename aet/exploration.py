@@ -48,6 +48,7 @@ def eligible(domain, field):
 def plan(root):
     bundle = project.load(root)
     questions = questionnaire.questions(bundle)
+    from .harness_payloads import schema
     return {
         "version": 2, "role": "explorer", "manifest_sha256": identity(bundle),
         "task": TASK,
@@ -56,6 +57,7 @@ def plan(root):
         "operator_or_existing": [q for q in questions if not eligible(q["domain"], q["field"])
                                  or q["status"] != "unknown"],
         "res_schema": res.SCHEMA,
+        "result_schema": schema()["oneOf"][-1],
         "answer_format": {"domain": "project", "field": "identity",
                           "record": {"status": "inferred", "value": {"id": "example", "name": "Example",
                                      "description": "Observed purpose"}, "source": "Agent proposal",
