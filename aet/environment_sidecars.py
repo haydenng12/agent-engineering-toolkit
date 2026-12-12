@@ -19,7 +19,7 @@ def allocation(grant,services):
     if grant.runtime!="runc":
         raise res.ContractError("Multi-container network namespace currently requires runc")
     # Fixed per-service ceilings are reserved from the original grant, not added.
-    limits={"memory_mib":128,"cpu_millicores":200,"pids":24,"disk_mib":48}
+    limits={"memory_mib":128,"cpu_millicores":200,"pids":24,"disk_mib":96}
     main=replace(grant,**{k:getattr(grant,k)-count*v for k,v in limits.items()})
     if main.memory_mib<64 or main.cpu_millicores<100 or main.pids<8 or main.disk_mib<len(main.writable)+8:
         raise res.ContractError("Insufficient resources for isolated services")

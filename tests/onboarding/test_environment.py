@@ -110,3 +110,17 @@ class EnvironmentPlanTests(ProjectFixture,unittest.TestCase):
         self.assertEqual(d[0]["kind"],"postgres")
         self.assertNotEqual(d[0]["password"],side.descriptors(p["services"])[0]["password"])
         self.assertEqual(side.names("aet-fixture",d),["aet-fixture-svc-0"])
+
+    def test_compose_strict_subset(self):
+        from aet.environment_compose import expand
+        s={"image":self.g.image,"x-aet-adapter":"postgres","x-aet-bindings":[{"output":"connection-url","environment_variable":"DATABASE_URL"}]}
+        value={"services":{"db":s}}
+        self.assertEqual(expand(json.dumps(value).encode(),"stack",self.g.image)[0]["id"],"stack-db")
+        for bad in ({"services":{"db":{**s,"privileged":True}}},
+                    {"services":{"db":{**s,"volumes":["/:/host"]}}},
+                    {"services":{"db":{**s,"image":"postgres:latest"}}},
+                    {"services":{"db":{**s,"depends_on":["missing"]}}},
+                    {"services":{"db":{**s,"ports":["5432:5432"]}}},
+                    {"services":{"db":{**s,"build":"."}}},
+                    {"services":{"db":{**s,"environment":{"TOKEN":"secret"}}}}):
+            with self.assertRaises(res.ContractError):expand(json.dumps(bad).encode(),"stack",self.g.image)

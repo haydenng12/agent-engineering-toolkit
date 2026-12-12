@@ -73,7 +73,7 @@ def create_args(name,grant,snapshot,argv,interactive=False,export=False,network=
           "--cpus",f"{grant.cpu_millicores/1000:.3f}","--pids-limit",str(grant.pids),
           "--ulimit","nofile=256:256","--ulimit","core=0:0",
           "--shm-size",str(shm),"--log-driver=none","--no-healthcheck",
-          "--restart=no","--workdir=/workspace" if snapshot is not None else "/tmp",
+          "--restart=no","--workdir=/workspace" if snapshot is not None else "--workdir=/tmp",
           "--entrypoint",ENTRY]
     if network=="none":args.append("--hostname=aet-workload")
     if interactive:

@@ -62,7 +62,17 @@ def plan(root,grant,mode,topology="local"):
     allowed_env=set(confirmed(bundle,"policy","environment_allowlist"))
     services=[]
     bindings=set()
+    declared=[]
     for s in ordered_services(env["services"],selected):
+        if s["adapter"]=="compose":
+            if topology!="sidecars" or s["config"] not in grant.files or s["image"] is not None or s["bindings"] or s["secret_refs"] or s["readiness"] is not None or s["lifecycle"]!="per-run":
+                raise res.ContractError("Unsupported Compose group declaration")
+            from .environment_compose import expand
+            children=expand(project.read_bytes(root,s["config"],65536),s["id"],grant.image)
+            declared.extend(ordered_services(children,{c["id"] for c in children}))
+        else:declared.append(s)
+    if len({s["id"] for s in declared})!=len(declared):raise res.ContractError("Expanded service identity collision")
+    for s in declared:
         kind=s["adapter"]
         if kind not in SUPPORTED or s["lifecycle"]!="per-run" or s["image"] not in (None,grant.image) or s["secret_refs"] or (s["config"] is not None and not (kind=="http-mock" and topology=="sidecars")):
             raise res.ContractError("Unsupported offline service declaration: "+s["id"])

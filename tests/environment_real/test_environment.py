@@ -111,6 +111,11 @@ class RealEnvironmentTests(unittest.TestCase):
         backend=sandbox.Docker(self.state)
         for name in result["workload"]["sidecars"]:
             with self.assertRaises(res.ContractError):backend.inspect(name)
+    def test_concurrent_sidecar_runs(self):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(lambda _:self.run_env("full","sidecars"),range(2)))
+        self.assertTrue(all(r["clean"] for r in results),results)
+        self.assertNotEqual(results[0]["workload"]["name"],results[1]["workload"]["name"])
     def test_quick_no_services(self):
         self.assertEqual(e.plan(self.root,self.grant,"quick")["services"],[])
         self.assertTrue(self.run_env("quick")["clean"])
