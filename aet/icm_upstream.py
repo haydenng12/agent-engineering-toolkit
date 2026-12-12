@@ -133,13 +133,17 @@ def walk(lock,content):
     if identity!=lock["upstream"]:raise ContractError("ICM distribution changed since approval")
     cold=validate_routes(lock,content)
     stage=lock["stage"]
-    routing={"AGENTS.md","CONTEXT.md",stage+"/CONTEXT.md"}
+    # Regenerate the already-validated routing projection from enumerated paths.
+    # Do not pass arbitrary imports or reference prose to a host filesystem walker.
+    routing={"AGENTS.md":b"# Entry\n\n[Catalog](CONTEXT.md)\n",
+             "CONTEXT.md":f"# Catalog\n\n[Stage]({stage}/CONTEXT.md)\n".encode(),
+             stage+"/CONTEXT.md":("# Stage\n\n## Inputs\n"+"\n".join("- Reference: "+chr(96)+posixpath.relpath(p,stage)+chr(96) for p in cold["inputs"])+"\n\n## References\n"+"\n".join("[Reference](../"+r["path"]+")" for r in lock["references"])+"\n").encode()}
     with tempfile.TemporaryDirectory(prefix="aet-icm-") as tmp:
         root=Path(tmp)/"workspace";root.mkdir()
         for name,raw in content.items():
             target=project.path_at(root,name)
             target.parent.mkdir(parents=True,exist_ok=True)
-            target.write_bytes(raw if name in routing else (("# "+target.stem+"\n").encode() if target.suffix==".md" else b"present\n"))
+            target.write_bytes(routing[name] if name in routing else (("# "+target.stem+"\n").encode() if target.suffix==".md" else b"present\n"))
         (root/stage/"output").mkdir()
         script=Path(tmp)/"links.py";script.write_bytes(data["scripts/links.py"])
         graph=Path(tmp)/"graph.jsonl"

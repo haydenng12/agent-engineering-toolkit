@@ -11,18 +11,18 @@ from . import project,sandbox_policy as sp,context_workspace as cw
 def graph_svg(report):
     inputs=report["required_inputs"]+report.get("optional_inputs",[])
     height=max(260,52*len(inputs)+100)
-    parts=[f"<svg viewBox=\x270 0 960 {height}\x27 role=\x27img\x27 aria-label=\x27ICM entry, stage and input graph\x27>"]
+    parts=[f"<svg viewBox='0 0 960 {height}' role='img' aria-label='ICM entry, stage and input graph'>"]
     def box(x,y,w,label,fill):
-        parts.append(f"<rect x=\x27{x}\x27 y=\x27{y}\x27 width=\x27{w}\x27 height=\x2742\x27 rx=\x278\x27 fill=\x27{fill}\x27 stroke=\x27#91a6bc\x27/>")
-        parts.append(f"<text x=\x27{x+10}\x27 y=\x27{y+26}\x27 font-size=\x2712\x27 fill=\x27#172b4d\x27>{escape(label)}</text>")
+        parts.append(f"<rect x='{x}' y='{y}' width='{w}' height='42' rx='8' fill='{fill}' stroke='#91a6bc'/>")
+        parts.append(f"<text x='{x+10}' y='{y+26}' font-size='12' fill='#172b4d'>{escape(label)}</text>")
     middle=height//2
     for x,label in ((10,"AGENTS.md"),(175,"CONTEXT.md"),(340,report["stage"])):
         box(x,middle-21,150,label,"#e8f0fb")
-    for x in (160,325):parts.append(f"<path d=\x27M{x} {middle} H{x+15}\x27 stroke=\x27#53799b\x27 fill=\x27none\x27/>")
+    for x in (160,325):parts.append(f"<path d='M{x} {middle} H{x+15}' stroke='#53799b' fill='none'/>")
     for i,name in enumerate(inputs):
         y=20+52*i
-        parts.append(f"<path d=\x27M490 {middle} H520 V{y+21} H550\x27 stroke=\x27#91a6bc\x27 fill=\x27none\x27/>")
-        label=name if len(name)<52 else name[:26]+\x27…\x27+name[-22:]
+        parts.append(f"<path d='M490 {middle} H520 V{y+21} H550' stroke='#91a6bc' fill='none'/>")
+        label=name if len(name)<52 else name[:26]+'…'+name[-22:]
         box(550,y,400,label,"#fff3db" if name in report.get("optional_inputs",[]) else "#e4f4ee")
     parts.append("</svg>")
     return "".join(parts)

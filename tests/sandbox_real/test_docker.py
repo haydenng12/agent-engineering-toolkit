@@ -45,9 +45,9 @@ class DockerTests(unittest.TestCase):
         if self.state.exists():
             result=sb.recover(self.root,self.state,apply=True)
             self.assertTrue(all(r["cleanup_confirmed"] for r in result["runs"]),result)
-    def run_code(self,code,*,role=Role.EXPLORER,grant=None,channel=None,cancelled=lambda:False):
+    def run_code(self,code,*,role=Role.EXPLORER,grant=None,channel=None,cancelled=lambda:False,diagnostic_sink=None):
         record=sb.execute(self.root,self.state,grant or self.grant,role,
-                          ["/usr/local/bin/python","-I","-S","-c",code],channel=channel,cancelled=cancelled)
+                          ["/usr/local/bin/python","-I","-S","-c",code],channel=channel,cancelled=cancelled,diagnostic_sink=diagnostic_sink)
         print("Sandbox observation:",json.dumps(record),flush=True)
         self.assertTrue(record["cleanup_confirmed"],record)
         self.assertEqual(record["state"],"closed",record)
@@ -263,7 +263,28 @@ sb.execute(root,state,sp.load(grant,root),Role.EXPLORER,["python","-c","import t
             if proc.poll() is None:proc.kill();proc.wait(timeout=5)
     def test_real_memory_pid_and_scratch_limits(self):
         g=dataclasses.replace(self.grant,memory_mib=64,pids=16,disk_mib=16)
-        self.assertEqual(self.run_code("x=bytearray(256*1024*1024);print(len(x))",grant=g)["outcome"],"oom")
+        output=bytearray()
+        # Docker's OOMKilled flag can differ when the init child is killed.
+        # Require observed limit, proof the allocation was attempted, and an
+        # explicit memory denial or SIGKILL, not arbitrary failed execution.
+        code=r'''
+from pathlib import Path
+import sys
+assert Path("/sys/fs/cgroup/memory.max").read_text().strip()=="67108864"
+print("verified-limit; allocating",flush=True)
+try:
+    x=bytearray(256*1024*1024)
+    for i in range(0,len(x),4096):x[i]=1
+except MemoryError:
+    print("memory-denied",flush=True)
+    sys.exit(73)
+raise SystemExit(0)
+'''
+        record=self.run_code(code,grant=g,diagnostic_sink=lambda label,data:output.extend(data) if label=="workload" else None)
+        self.assertIn(b"verified-limit; allocating",output)
+        self.assertIn(record["outcome"],("oom","failed"),record)
+        if record["outcome"]!="oom":
+            self.assertTrue(record["exit_code"]==137 or (record["exit_code"]==73 and b"memory-denied" in output),record)
         code=r'''
 import subprocess
 children=[]

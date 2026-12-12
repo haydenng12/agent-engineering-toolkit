@@ -58,6 +58,13 @@ def validate_task(task):
         raise res.ContractError("Too many working artifacts")
     return task
 
+def validate_stage_inputs(definition,stage,task):
+    inputs=task.get("stage_inputs",{})
+    if set(inputs)!=set(stage["requires"]):raise res.ContractError("Task must supply exactly the required preceding-stage artifacts")
+    for previous in definition["stages"]:
+        if previous["role"]=="verifier" and previous["id"] in inputs and inputs[previous["id"]] not in task["evidence"]:
+            raise res.ContractError("Verifier handoff must also be explicitly supplied as evidence")
+
 def assemble(root,role,task_path,references,max_bytes,artifact_store=None,*,template=None,workflow_path=None,stage_id=None,changed=(),delivery="eager",analysis=None):
     root=project.root_path(root)
     if role not in ROLES:raise res.ContractError("Unknown context role")
@@ -81,8 +88,7 @@ def assemble(root,role,task_path,references,max_bytes,artifact_store=None,*,temp
         selected,auto,selection=workflow.select(bundle,definition,stage_id,role,changed,analysis)
         stage=selected["id"]
         guidance=selected["guidance"]
-        if set(task.get("stage_inputs",{}))!=set(selected["requires"]):
-            raise res.ContractError("Task must supply exactly the required preceding-stage artifacts")
+        validate_stage_inputs(definition,selected,task)
         optional_sources={r["path"] for r in definition["references"] if r["path"] in auto and r["path"] not in references and r.get("required",True) is False}
         references=tuple(dict.fromkeys([*references,*auto]))
     else:
@@ -285,7 +291,7 @@ def capture(output,approved_digest):
     if stage_inputs!=task.get("stage_inputs",{}):raise res.ContractError("Stage input mismatch")
     if lock["workflow"] is not None:
         stage_def=next(s for s in lock["workflow"]["stages"] if s["id"]==stage)
-        if set(stage_inputs)!=set(stage_def["requires"]):raise res.ContractError("Workflow stage input mismatch")
+        validate_stage_inputs(lock["workflow"],stage_def,task)
     elif stage_inputs:raise res.ContractError("Unexpected workflow stage inputs")
     icm_upstream.validate_routes(lock,content)
     return lock,content,task

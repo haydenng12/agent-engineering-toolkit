@@ -218,3 +218,29 @@ class ExtendedICM(unittest.TestCase):
         self.assertEqual(call("context","visualize",*approved,"--report",str(self.parent/"graph.html"))[0],0)
         self.assertEqual(call("context","visualize",*approved)[0],2)
         self.assertEqual(call("context","walk")[0],2)
+
+    def test_pipeline_handoffs(self):
+        store=self.parent/"artifacts";store.mkdir()
+        ids={}
+        for stage,raw in (("01_explore",b'{"role":"explorer","synthetic":true}'),("02_implement",b'{"role":"implementer","synthetic":true}'),("03_verify",b'{"synthetic":true,"not_independent_evidence":true}')):
+            digest="sha256:"+project.digest(raw)
+            ids[stage]=digest
+            (store/("sha256-"+digest[7:]+".txt")).write_bytes(raw)
+        for template in ("bugfix","feature","audit","exploration"):
+            definition=workflow.load(self.root,template)
+            for stage in definition["stages"]:
+                if stage["role"]=="verifier":continue
+                task=dict(self.fixture.task,stage_inputs={s:ids[s] for s in stage["requires"]})
+                task["evidence"]=[ids[s] for s in stage["requires"] if s=="03_verify"]
+                self.fixture.write_task(task)
+                opts=dict(template=template,stage_id=stage["id"],artifact_store=store)
+                spec=cw.plan(self.root,stage["role"],self.task,**opts)
+                output=self.parent/(template+"-"+stage["id"])
+                cw.prepare(self.root,stage["role"],self.task,[],32768,output,spec["context_sha256"],**opts)
+                report=cw.walk(output,spec["context_sha256"])
+                self.assertEqual(report["output"],workflow.OUTPUTS[stage["role"]])
+                self.assertEqual(len(report["artifacts"]),len(stage["requires"]))
+                self.assertFalse(report["authorized"])
+                if task["evidence"]:
+                    self.fixture.write_task(dict(task,evidence=[]))
+                    with self.assertRaises(res.ContractError):cw.plan(self.root,stage["role"],self.task,**opts)
