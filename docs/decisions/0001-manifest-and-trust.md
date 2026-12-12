@@ -17,3 +17,5 @@ Alternatives rejected: README-only configuration (fragile parsing); mandatory id
 Tradeoffs: more manifest files, YAML scalar conventions, explicit confirmation burden, stricter onboarding, need for a trusted policy distribution and adapter version matrix. Reduce friction with profiles and generated proposals rather than weakening requirements.
 
 References: JSON Schema https://json-schema.org/draft/2020-12/schema ; jsonschema https://python-jsonschema.readthedocs.io/en/stable/validate/ ; PyYAML https://pyyaml.org/wiki/PyYAMLDocumentation ; in-toto/SLSA https://slsa.dev/ ; Sigstore https://docs.sigstore.dev/ .
+
+7. Approval mode is configurable; a trusted controller can automatically approve routine operations within externally delegated authority. Evidence signing and independent agent review remain mandatory regardless of human participation. No candidate-controlled mode change grants additional authority.

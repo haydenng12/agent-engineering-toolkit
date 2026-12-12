@@ -11,7 +11,7 @@ Deterministic code owns authorization, routing, validation, deadlines and final 
 - Verification workload: executes candidate code in a fresh isolated environment, receives only necessary protected checks. Its process output is untrusted input to the controller. Protected assertions that need secrecy must execute outside the candidate process/address space; mounting hidden tests into readable candidate space is not secret.
 - Trusted verifier/evidence authority: external to both workloads; observes process status and protected external test outcomes, computes artifact and snapshot digests, records limitations, signs only after verifying required checks and cleanup. Signing keys never enter workloads.
 - Reviewer: separate fresh model session, read-only snapshot, original requirements, protected policy and sanitized evidence; no implementation permissions, hidden credentials or signing authority. Review result is advice until validated by deterministic gate.
-- Human maintainer: approves policy changes and releases outside the implementation agent. GitHub required checks and protected workflows must be configured by maintainers; the candidate branch cannot be trusted to define its own gate.
+- Human maintainer: sets the external approval policy and authorizes policy changes outside the implementation agent; may preauthorize routine merges/releases. GitHub required checks and protected workflows must be configured by maintainers; the candidate branch cannot be trusted to define its own gate.
 
 ## Interfaces (normative behavior, not implemented)
 
@@ -33,7 +33,7 @@ Core contracts must not import provider implementations. Adapters depend on cont
 
 ## Lifecycle and state
 
-Created -> planning -> approval (where required) -> isolated implementation -> snapshot -> deterministic verification -> independent review -> ready for human PR approval. Failures may lead to bounded revision, blocked, timed out, cancelled, or failed. Each revision creates a new snapshot and invalidates prior evidence and review. Terminal outcome includes cleanup state. Recovery must use durable run state and idempotent teardown. No merge/release on incomplete verification, cleanup failure, stale evidence, or missing human approval.
+Created -> planning -> approval (where required) -> isolated implementation -> snapshot -> deterministic verification -> independent review -> ready for policy-controlled PR approval. Failures may lead to bounded revision, blocked, timed out, cancelled, or failed. Each revision creates a new snapshot and invalidates prior evidence and review. Terminal outcome includes cleanup state. Recovery must use durable run state and idempotent teardown. No merge/release on incomplete verification, cleanup failure, stale evidence, or missing approval required by effective external policy.
 
 ## Evidence and trust
 
