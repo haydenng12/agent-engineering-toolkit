@@ -6,8 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-def main():
-    s=json.loads(sys.argv[1])
+def main(s):
     port=s["port"]
     base=Path("/tmp/service")
     base.mkdir(mode=0o700)
@@ -25,16 +24,5 @@ def main():
         cfg.chmod(0o600)
         os.execvp("redis-server",["redis-server",str(cfg)])
     if kind=="http-mock":
-        routes={r["path"]:r for r in s["routes"]}
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                route=routes.get(self.path,{"status":404,"body":{"error":"not found"}})
-                if self.path=="/health":route={"status":200,"body":{"ok":True}}
-                data=json.dumps(route["body"]).encode()
-                self.send_response(route["status"])
-                self.send_header("Content-Type","application/json")
-                self.send_header("Content-Length",str(len(data)))
-                self.end_headers();self.wfile.write(data)
-            def log_message(self,*args):pass
-        http.server.HTTPServer(("127.0.0.1",port),Handler).serve_forever()
+        make_mock(port,s["routes"]).serve_forever()
     raise RuntimeError("Unsupported sidecar")

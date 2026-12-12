@@ -81,7 +81,7 @@ def plan(root,grant,mode,topology="local",registry=None):
     for s in declared:
         kind=s["adapter"]
         profile=registry.get(s["image"]) if kind=="docker" and topology=="sidecars" else None
-        if (kind not in SUPPORTED and profile is None) or s["lifecycle"]!="per-run" or (profile is None and s["image"] not in (None,grant.image)) or s["secret_refs"] or (s["config"] is not None and not (kind=="http-mock" and topology=="sidecars")):
+        if (kind not in SUPPORTED and profile is None) or s["lifecycle"]!="per-run" or (profile is None and s["image"] not in (None,grant.image)) or s["secret_refs"] or (s["config"] is not None and not (kind=="http-mock")):
             raise res.ContractError("Unsupported offline service declaration: "+s["id"])
         # Built-in readiness is mandatory; optional project readiness is additional.
         for b in s["bindings"]:
@@ -96,8 +96,6 @@ def plan(root,grant,mode,topology="local",registry=None):
             if s["config"] not in grant.files:raise res.ContractError("Mock configuration outside approved source")
             from .environment_mock import routes
             s["routes"]=routes(project.read_bytes(root,s["config"],65536))
-            if len(json.dumps(s["routes"],ensure_ascii=True))>3000:
-                raise res.ContractError("Mock routes exceed sidecar argument budget")
         services.append(s)
     runtimes=[]
     kinds=set()
@@ -160,7 +158,7 @@ def run(root,state,grant,mode,approved_digest,topology="local",registry=None):
     if spec["plan_sha256"]!=approved_digest:
         raise res.ContractError("Environment plan changed or approval mismatch")
     # Encode bounded arguments rather than interpolating a shell command.
-    runner=files("aet").joinpath("environment_worker.py").read_text(encoding="utf-8")
+    runner=files("aet").joinpath("environment_mock_worker.py").read_text(encoding="utf-8")+"\n"+files("aet").joinpath("environment_worker.py").read_text(encoding="utf-8")
     def make_argv(descriptors):
         payload=base64.b64encode((runner+"\nmain("+repr(json.dumps({**spec,"sidecar_connections":descriptors},ensure_ascii=True))+")\n").encode()).decode()
         argv=["/usr/local/bin/python","-I","-S","-c",

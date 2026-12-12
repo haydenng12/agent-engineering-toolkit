@@ -199,15 +199,7 @@ def main(raw):
                     if conn.execute("SELECT 1").fetchone()!=(1,):raise RuntimeError("SQLite readiness")
                 bind(s,"database-path",str(db))
             elif kind=="http-mock":
-                class Handler(http.server.BaseHTTPRequestHandler):
-                    def do_GET(self):
-                        data=b'{"ok":true}'
-                        self.send_response(200 if self.path=="/health" else 404)
-                        self.send_header("Content-Type","application/json")
-                        self.send_header("Content-Length",str(len(data)))
-                        self.end_headers();self.wfile.write(data)
-                    def log_message(self,*args):pass
-                server=http.server.HTTPServer(("127.0.0.1",port),Handler)
+                server=make_mock(port,s.get("routes",[]))
                 servers.append(server)
                 threading.Thread(target=server.serve_forever,daemon=True).start()
                 import urllib.request

@@ -5,6 +5,7 @@ mount, host ports, external network, or candidate-supplied entrypoint.
 """
 from dataclasses import replace
 import json
+import base64
 import re
 import secrets
 import time
@@ -68,7 +69,7 @@ def start(backend,run,grant,services,remaining,watchdog):
     from . import sandbox as sb
     main,grants=allocation(grant,services)
     desc=descriptors(services)
-    source=files("aet").joinpath("environment_service_worker.py").read_text(encoding="utf-8")
+    source=files("aet").joinpath("environment_mock_worker.py").read_text(encoding="utf-8")+"\n"+files("aet").joinpath("environment_service_worker.py").read_text(encoding="utf-8")
     network="none"
     for name,g,s in zip(names(run,desc),grants,desc):
         if watchdog.proc.poll() is not None:raise res.ContractError("Service watchdog unavailable")
@@ -79,7 +80,10 @@ def start(backend,run,grant,services,remaining,watchdog):
             backend.info(g,timeout=min(15,remaining()))
             argv=[render(a,s["port"],s["password"],s["run_secret"]) for a in s["profile"]["argv"]]
             entry=argv[0]
-        else:argv=[sb.ENTRY,"-I","-S","-c",source+"\nmain()\n",json.dumps(s)]
+        else:
+            payload=base64.b64encode((source+"\nmain(json.loads("+repr(json.dumps(s,ensure_ascii=True))+"))\n").encode()).decode()
+            argv=[sb.ENTRY,"-I","-S","-c","import base64,sys;exec(compile(base64.b64decode(''.join(sys.argv[1:])), '<service>', 'exec'))",
+                  *[payload[i:i+4000] for i in range(0,len(payload),4000)]]
         args=sb.create_args(name,g,None,argv,network=network,entrypoint=entry)
         backend.require(args,timeout=min(15,remaining()))
         info=backend.inspect(name,timeout=min(10,remaining()))

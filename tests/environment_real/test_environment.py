@@ -175,7 +175,7 @@ class RealEnvironmentTests(unittest.TestCase):
            "argv":["/usr/local/bin/python","-I","-S","-m","http.server","{port}","--bind","127.0.0.1","--directory","/opt"],
            "port":18080,"probe":{"kind":"http","path":"/"},"bindings":{"base-url":{"variable":"SERVICE_URL","value":"http://127.0.0.1:{port}"}},
            "resources":{"memory_mib":128,"cpu_millicores":200,"pids":24,"disk_mib":96}}]}))
-        (self.root/"app/mock.json").write_text(json.dumps({"routes":[{"path":"/unavailable","status":503,"body":{"error":"offline"}}]}))
+        (self.root/"app/mock.json").write_text(json.dumps({"routes":[{"path":"/unavailable","responses":[{"status":503,"body":{"error":"offline"}},{"status":200,"body":{"ok":True},"delay_ms":10}]}]}))
         (self.root/"app/compose.json").write_text(json.dumps({"services":{
            "mock":{"image":IMAGE,"x-aet-adapter":"http-mock","x-aet-config":"app/mock.json","x-aet-bindings":[{"output":"base-url","environment_variable":"HTTP_MOCK_URL"}]},
            "web":{"image":image,"x-aet-adapter":"docker","depends_on":["mock"],"x-aet-bindings":[{"output":"base-url","environment_variable":"SERVICE_URL"}]}}}))
@@ -184,6 +184,7 @@ with urllib.request.urlopen(os.environ['SERVICE_URL']+'/marker.txt') as r: asser
 try: urllib.request.urlopen(os.environ['HTTP_MOCK_URL']+'/unavailable')
 except urllib.error.HTTPError as e: assert e.code==503 and json.load(e)=={'error':'offline'}
 else: raise AssertionError('expected 503')
+with urllib.request.urlopen(os.environ['HTTP_MOCK_URL']+'/unavailable') as r: assert json.load(r)=={'ok':True}
 """)
         bundle=project.load(self.root)
         env=bundle["environment"]

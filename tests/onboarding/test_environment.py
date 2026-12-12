@@ -102,7 +102,7 @@ class EnvironmentPlanTests(ProjectFixture,unittest.TestCase):
             with self.assertRaises(res.ContractError):side.allocation(parse(),p["services"])
             with self.assertRaises(res.ContractError):e.plan(self.root,self.g,"full","bad")
         routes=[{"path":"/items","status":200,"body":{"items":[]}}]
-        self.assertEqual(mock.routes(json.dumps({"routes":routes}).encode()),routes)
+        self.assertEqual(mock.routes(json.dumps({"routes":routes}).encode()),[{"path":"/items","method":"GET","responses":[{"status":200,"body":{"items":[]},"delay_ms":0}]}])
         for bad in ([],{"routes":None},{"routes":[{}]},{"routes":[{**routes[0],"path":"/health"}]},
                     {"routes":[{**routes[0],"status":302}]},{"routes":routes*2},{"routes":[{**routes[0],"body":"a"*5000}]}):
             with self.assertRaises(res.ContractError):mock.routes(json.dumps(bad).encode())
@@ -211,3 +211,27 @@ class EnvironmentPlanTests(ProjectFixture,unittest.TestCase):
             result=e.plan(self.root,self.g,"full","sidecars",path)
             self.assertEqual(result["services"][0]["profile"],profile)
             with self.assertRaises(res.ContractError):e.plan(self.root,self.g,"full","local",path)
+
+    def test_stateful_mock_contract_and_http(self):
+        import threading
+        import urllib.request,urllib.error
+        from aet.environment_mock import routes
+        from aet.environment_mock_worker import make_mock
+        r={"path":"/items","method":"POST","responses":[{"status":503,"body":{"retry":True}},{"status":200,"body":{"ok":True},"delay_ms":10}]}
+        for bad in ({**r,"method":"CONNECT"},{**r,"responses":[]},{**r,"responses":[{"status":204,"body":None}]},
+                    {**r,"responses":[{"status":200,"body":{},"delay_ms":1001}]},{**r,"responses":[{"status":200,"body":{},"delay_ms":True}]}):
+            with self.assertRaises(res.ContractError):routes(json.dumps({"routes":[bad]}).encode())
+        spec=routes(json.dumps({"routes":[r]}).encode())
+        server=make_mock(0,spec)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        url=f"http://127.0.0.1:{server.server_port}/items"
+        try:
+            with self.assertRaises(urllib.error.HTTPError) as err:urllib.request.urlopen(urllib.request.Request(url,data=b"{}"),timeout=2)
+            self.assertEqual(err.exception.code,503)
+            err.exception.close()
+            for _ in range(2):
+                with urllib.request.urlopen(urllib.request.Request(url,data=b"{}"),timeout=2) as reply:self.assertEqual(json.load(reply),{"ok":True})
+            with self.assertRaises(urllib.error.HTTPError) as err:urllib.request.urlopen(url,timeout=2)
+            self.assertEqual(err.exception.code,404)
+            err.exception.close()
+        finally:server.shutdown();server.server_close();thread.join(timeout=2)
