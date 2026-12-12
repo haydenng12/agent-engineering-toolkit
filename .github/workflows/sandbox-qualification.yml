@@ -34,8 +34,8 @@ jobs:
           sha512sum -c gvisor.tar.bz2.sha512
           cat gvisor.tar.bz2.sha512
           sudo tar -xjf gvisor.tar.bz2 -C /usr/local/bin
-          sudo /usr/local/bin/runsc install --runtime-args='--systemd-cgroup=true'
-          sudo systemctl reload docker
+          sudo /usr/local/bin/runsc install -- --systemd-cgroup=true
+          sudo systemctl restart docker
           runsc --version
           docker info --format 'cgroup={{.CgroupDriver}}/{{.CgroupVersion}}'
           docker info --format '{{json (index .Runtimes "runsc").Args}}'
