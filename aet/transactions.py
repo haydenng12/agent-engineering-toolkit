@@ -68,36 +68,40 @@ def parse(root):
 def recover(root, *, apply=False):
     root=project.root_path(root)
     with project.edit_lock(root):
-        if not pending(root):
-            return {"pending":False,"applied":False}
-        created, entries=parse(root)
-        # Check every file before modifying any. Refuse to overwrite independent edits.
-        for name,(old,new) in entries.items():
-            if current(root,name) not in (old,new):
-                raise res.ContractError(f"Recovery conflict: {name}; preserve journal and resolve manually")
-        if created:
-            folder=project.path_at(root,".engineering")
-            if folder.exists() and not folder.is_dir():
-                raise res.ContractError("Recovery conflict: engineering directory")
-            if folder.exists() and any(f".engineering/{p.name}" not in entries for p in folder.iterdir()):
-                raise res.ContractError("Recovery conflict: untracked files in newly created engineering directory")
-        if apply:
-            for name,(old,new) in reversed(list(entries.items())):
-                actual=current(root,name)
-                if actual==old:
-                    continue
-                p=project.path_at(root,name)
-                if old is None:
-                    p.unlink()
-                else:
-                    project.atomic_write(p,old,actual)
-                fsync_dir(p.parent)
-            folder=root/".engineering"
-            if created and folder.exists():
-                folder.rmdir()
-            journal_path(root).unlink()
-            fsync_dir(root)
-        return {"pending":not apply,"applied":apply,"files":sorted(entries)}
+        return recover_locked(root,apply=apply)
+
+
+def recover_locked(root, *, apply=False):
+    if not pending(root):
+        return {"pending":False,"applied":False}
+    created, entries=parse(root)
+    # Check every file before modifying any. Refuse to overwrite independent edits.
+    for name,(old,new) in entries.items():
+        if current(root,name) not in (old,new):
+            raise res.ContractError(f"Recovery conflict: {name}; preserve journal and resolve manually")
+    if created:
+        folder=project.path_at(root,".engineering")
+        if folder.exists() and not folder.is_dir():
+            raise res.ContractError("Recovery conflict: engineering directory")
+        if folder.exists() and any(f".engineering/{p.name}" not in entries for p in folder.iterdir()):
+            raise res.ContractError("Recovery conflict: untracked files in newly created engineering directory")
+    if apply:
+        for name,(old,new) in reversed(list(entries.items())):
+            actual=current(root,name)
+            if actual==old:
+                continue
+            p=project.path_at(root,name)
+            if old is None:
+                p.unlink()
+            else:
+                project.atomic_write(p,old,actual)
+            fsync_dir(p.parent)
+        folder=root/".engineering"
+        if created and folder.exists():
+            folder.rmdir()
+        journal_path(root).unlink()
+        fsync_dir(root)
+    return {"pending":not apply,"applied":apply,"files":sorted(entries)}
 
 
 def commit_locked(root, entries, *, create_directory=False):
@@ -107,7 +111,8 @@ def commit_locked(root, entries, *, create_directory=False):
     if not entries or not set(entries)<=ALLOWED:
         raise res.ContractError("Invalid transaction paths")
     for name,(old,new) in entries.items():
-        if current(root,name)!=old or new is None or len(new)>project.MAX_READ:
+        limit=res.MAX_BYTES if name.endswith(".yaml") else project.MAX_READ
+        if current(root,name)!=old or new is None or len(new)>limit:
             raise res.ContractError("Transaction precondition failed")
     journal={"version":1,"created_directory":create_directory,
              "files":{name:[encode(old),encode(new)] for name,(old,new) in entries.items()}}
@@ -116,11 +121,15 @@ def commit_locked(root, entries, *, create_directory=False):
         raise res.ContractError("Transaction journal exceeds size limit")
     project.atomic_write(journal_path(root),raw,None)
     fsync_dir(root)
-    if create_directory:
-        (root/".engineering").mkdir()
-        fsync_dir(root)
-    for name,(old,new) in entries.items():
-        project.atomic_write(project.path_at(root,name),new,old)
-        fsync_dir(project.path_at(root,name).parent)
+    try:
+        if create_directory:
+            (root/".engineering").mkdir()
+            fsync_dir(root)
+        for name,(old,new) in entries.items():
+            project.atomic_write(project.path_at(root,name),new,old)
+            fsync_dir(project.path_at(root,name).parent)
+    except Exception:
+        recover_locked(root,apply=True)
+        raise
     journal_path(root).unlink()
     fsync_dir(root)

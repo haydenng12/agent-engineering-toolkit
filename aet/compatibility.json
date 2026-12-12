@@ -2,7 +2,9 @@
   "schema_version": 1,
   "node": {
     "runtime_versions": [
-      "22.14.0"
+      "22.11.0",
+      "22.14.0",
+      "24.11.1"
     ],
     "managers": {
       "npm": {
@@ -85,6 +87,12 @@
           "poetry.lock"
         ]
       }
-    }
+    },
+    "runtime_series": [
+      "3.10",
+      "3.11",
+      "3.12",
+      "3.13"
+    ]
   }
 }

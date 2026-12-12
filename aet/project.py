@@ -266,26 +266,17 @@ def initialize(root, proposal, *, apply=False):
     if not apply:
         return output
     from . import transactions
-    started=False
-    try:
-        with edit_lock(root):
-            if transactions.pending(root) or dest.exists() or readme_bytes(root) != old:
-                raise ContractError("Repository changed or recovery pending")
-            if proposal["locations"] and discover(root, proposal["locations"])["sources"] != proposal["sources"]:
-                raise ContractError("Discovery sources changed since planning")
-            entries={f"{BASE}/{d}.yaml":(None,json_bytes(bundle[d])) for d in res.DOMAINS}
-            baseline={k:proposal[k] for k in ("sources","locations")}
-            entries[f"{BASE}/discovery.json"]=(None,json_bytes(baseline))
-            entries["README.md"]=(old,new)
-            started=True
-            transactions.commit_locked(root,entries,create_directory=True)
-            output["applied"]=True
-    except BaseException:
-        # A normal exception leaves an explicitly recoverable journal; roll back
-        # when possible, but never destroy divergent user content.
-        if started and transactions.pending(root):
-            transactions.recover(root,apply=True)
-        raise
+    with edit_lock(root):
+        if transactions.pending(root) or dest.exists() or readme_bytes(root) != old:
+            raise ContractError("Repository changed or recovery pending")
+        if proposal["locations"] and discover(root, proposal["locations"])["sources"] != proposal["sources"]:
+            raise ContractError("Discovery sources changed since planning")
+        entries={f"{BASE}/{d}.yaml":(None,json_bytes(bundle[d])) for d in res.DOMAINS}
+        baseline={k:proposal[k] for k in ("sources","locations")}
+        entries[f"{BASE}/discovery.json"]=(None,json_bytes(baseline))
+        entries["README.md"]=(old,new)
+        transactions.commit_locked(root,entries,create_directory=True)
+        output["applied"]=True
     return output
 
 

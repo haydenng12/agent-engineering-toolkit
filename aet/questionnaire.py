@@ -9,7 +9,7 @@ from . import project, transactions
 def questions(bundle):
     return [{"domain":d,"field":k,"status":v["status"],"value":v["value"],"reason":v["reason"],
              "value_schema":res.SCHEMA["$defs"][d]["properties"][k]["allOf"][1]["properties"]["value"]}
-            for d in res.DOMAINS for k,v in bundle[d].items() if k!="schema_version" and v["status"]!="confirmed"]
+            for d in res.DOMAINS for k,v in bundle[d].items() if k!="schema_version" and v["status"] not in ("confirmed","not_applicable")]
 
 
 def apply_answers(root, answers, *, apply=False):

@@ -43,7 +43,7 @@ def fixture(root,key,version,workspace):
     (root/"check.cjs").write_text("if(require('aet-local')!==42) process.exit(1);\n")
     write_json(root/"package.json",pkg)
 
-def check_manager(key,version,node,modules,base):
+def check_manager(key,version,node,modules,base,node_version):
     entry=MATRIX["node"]["managers"][key]
     env=dict(os.environ,CI="true",YARN_ENABLE_NETWORK="0",YARN_ENABLE_TELEMETRY="0",
              npm_config_audit="false",npm_config_fund="false",COREPACK_ENABLE_AUTO_PIN="0")
@@ -68,7 +68,7 @@ def check_manager(key,version,node,modules,base):
         before=hashlib.sha256(lock.read_bytes()).hexdigest()
         if (root/"node_modules").exists():
             shutil.rmtree(root/"node_modules")
-        runtime={"id":"node","kind":"node","version":"22.14.0",
+        runtime={"id":"node","kind":"node","version":node_version,
                  "package_manager":{"name":"yarn" if key.startswith("yarn-") else key,"version":version,"lockfile":lock.name}}
         args=resolve(runtime)["install"]["argv"][1:]
         if key!="yarn-modern":
@@ -88,6 +88,7 @@ def check_manager(key,version,node,modules,base):
 
 def main():
     p=argparse.ArgumentParser()
+    p.add_argument("--node-version",required=True)
     p.add_argument("--manager",required=True)
     p.add_argument("--version",required=True)
     args=p.parse_args()
@@ -95,7 +96,7 @@ def main():
     npm=shutil.which("npm")
     if not node or not npm:
         raise RuntimeError("Node and npm required")
-    assert subprocess.check_output([node,"--version"],text=True).strip()=="v22.14.0"
+    assert subprocess.check_output([node,"--version"],text=True).strip()=="v"+args.node_version
     with tempfile.TemporaryDirectory() as tmp:
         base=Path(tmp).resolve()
         tools=base/"tools"
@@ -108,7 +109,7 @@ def main():
             raise RuntimeError("Cannot locate trusted npm CLI")
         spec=MATRIX["node"]["managers"][args.manager]["package"]+"@"+args.version
         run([node,str(npm_cli),"install","--prefix",str(tools),"--ignore-scripts","--no-audit","--no-fund",spec],base,os.environ.copy())
-        check_manager(args.manager,args.version,node,tools/"node_modules",base)
+        check_manager(args.manager,args.version,node,tools/"node_modules",base,args.node_version)
     print(f"PASS {args.manager} {args.version}",flush=True)
 
 if __name__=="__main__":

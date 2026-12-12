@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ['3.10', '3.12']
+        python: ['3.10', '3.11', '3.12', '3.13']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -40,6 +40,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         tier: [minimum, upper]
+        node: ['22.11.0', '22.14.0', '24.11.1']
         include:
           - tier: minimum
             npm: '10.9.2'
@@ -62,19 +63,19 @@ jobs:
           python-version: '3.12'
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.14.0'
+          node-version: ${{ matrix.node }}
       - run: python -m pip install -r requirements-runtime.txt
       - run: python -m pip install --no-deps .
-      - run: python tests/compatibility/node_real.py --manager npm --version ${{ matrix.npm }}
-      - run: python tests/compatibility/node_real.py --manager pnpm --version ${{ matrix.pnpm }}
-      - run: python tests/compatibility/node_real.py --manager yarn-classic --version ${{ matrix.classic }}
-      - run: python tests/compatibility/node_real.py --manager yarn-modern --version ${{ matrix.modern }}
+      - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager npm --version ${{ matrix.npm }}
+      - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager pnpm --version ${{ matrix.pnpm }}
+      - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager yarn-classic --version ${{ matrix.classic }}
+      - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager yarn-modern --version ${{ matrix.modern }}
   python-managers:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ['3.10', '3.12']
+        python: ['3.10', '3.11', '3.12', '3.13']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

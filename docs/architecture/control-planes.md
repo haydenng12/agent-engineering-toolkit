@@ -42,3 +42,7 @@ Use existing in-toto/DSSE attestation and signing tools (e.g. Sigstore/Cosign or
 ## Failure semantics
 
 passed, failed, blocked, timed_out, cancelled, errored, not_applicable are distinct. Only observed required passes under the expected policy count toward approval. Not_applicable requires prior approved applicability; it cannot be set by implementer to bypass required checks. No missing service/adapter or skipped test is success. Unknown policy information blocks dependent work.
+
+## Harness integration
+
+The [harness adapter contract](harness-contract.md) refines the Agent adapter interface. Reuse mature harnesses for internal agent behavior; externally enforce workspace, permissions, budgets and independent sessions. No provider result can authorize a merge or substitute for trusted verification.
