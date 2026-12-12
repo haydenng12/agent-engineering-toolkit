@@ -28,14 +28,14 @@ def inspect_fixture(grant,snapshot,interactive=False):
     opts=f"rw,nosuid,nodev,size={n},uid=65532,gid=65532,mode=0700"
     return {"Image":grant.image,"Config":{"User":"65532:65532","Entrypoint":[sb.ENTRY],"WorkingDir":"/workspace","OpenStdin":interactive},
             "HostConfig":{"Privileged":False,"ReadonlyRootfs":True,"NetworkMode":"none","PidMode":"","IpcMode":"private",
-            "CgroupnsMode":"private","Runtime":grant.runtime,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges:true"],
+            "CgroupnsMode":"private","UTSMode":"","Runtime":grant.runtime,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges:true"],
             "Memory":grant.memory_mib*sp.MIB,"MemorySwap":grant.memory_mib*sp.MIB,"NanoCpus":grant.cpu_millicores*1000000,
             "PidsLimit":grant.pids,"ShmSize":4*sp.MIB,"LogConfig":{"Type":"none"},"RestartPolicy":{"Name":"no"},
             "Init":True,"Tmpfs":{path:opts for path in ["/tmp",*("/workspace/"+w for w in grant.writable)]}},
             "Mounts":[{"Type":"bind","Destination":dest,"RW":False,"Source":str(snapshot),"Propagation":"rprivate"}
                       for dest in ("/input","/workspace")],"State":{"Running":False,"ExitCode":0,"OOMKilled":False}}
 
-class PolicyTests(unittest.TestCase):
+class ProjectFixture:
     def setUp(self):
         t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup)
         self.parent=Path(t.name).resolve()
@@ -45,6 +45,8 @@ class PolicyTests(unittest.TestCase):
         (self.root/"README.md").write_bytes(b"Human\n")
         project.initialize(self.root,project.discover(self.root),apply=True)
         self.bundle=project.load(self.root)
+
+class PolicyTests(ProjectFixture,unittest.TestCase):
     def test_grant_rejects_invalid_values(self):
         for k,v in (("version",True),("image","python:latest"),("runtime","host"),("roles",[]),
                     ("roles",["explorer","explorer"]),("roles",["admin"]),("files",[]),
@@ -62,6 +64,11 @@ class PolicyTests(unittest.TestCase):
     def test_external_grant_and_paths(self):
         path=self.parent/"grant.json";path.write_text(json.dumps(grant_dict()))
         self.assertEqual(sp.load(path,self.root),parse())
+        self.assertEqual(sp.validate_grant(parse()),parse())
+        with self.assertRaises(res.ContractError):
+            sp.validate_grant(None)
+        with self.assertRaises(res.ContractError):
+            sp.validate_grant(dataclasses.replace(parse(),image="latest"))
         with self.assertRaises(res.ContractError):
             sp.external_path(self.root/"grant.json",self.root)
         with self.assertRaises(res.ContractError):
@@ -138,7 +145,7 @@ class PolicyTests(unittest.TestCase):
                 sb.command(argv)
 
 @unittest.skipUnless(sys.platform=="linux","Linux supervisor only")
-class LinuxTests(PolicyTests):
+class LinuxTests(ProjectFixture,unittest.TestCase):
     def test_transport_and_bounds(self):
         d=sb.Duplex()
         for bad in (None,b"",b"a"*65537):
@@ -197,3 +204,18 @@ class LinuxTests(PolicyTests):
         result=sb.recover(self.root,state,apply=True,docker_factory=Fake)
         self.assertEqual(result["runs"][0]["state"],"closed")
         self.assertFalse((state/record["name"]/"source").exists())
+
+    def test_watchdog_lease_and_deadline(self):
+        import os
+        from aet.sandbox_watchdog import wait_trigger,main
+        r,w=os.pipe()
+        try:
+            with os.fdopen(r,"rb",closefd=False) as read:
+                self.assertEqual(wait_trigger(read,time.monotonic()+0.05),"deadline")
+                os.close(w);w=None
+                self.assertEqual(wait_trigger(read,time.monotonic()+1),"lease_closed")
+        finally:
+            os.close(r)
+            if w is not None:os.close(w)
+        self.assertEqual(main([]),2)
+        self.assertEqual(main([str(self.parent),"bad","1","10"]),2)

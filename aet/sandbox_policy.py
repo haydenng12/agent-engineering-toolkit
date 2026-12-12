@@ -93,6 +93,12 @@ def parse(raw):
     return Grant(d["image"],d["runtime"],roles,files,writable,*(d[k] for k in
                  ("seconds","cleanup_seconds","memory_mib","cpu_millicores","pids","disk_mib","log_mib")))
 
+def validate_grant(grant):
+    if not isinstance(grant,Grant):
+        raise res.ContractError("Invalid external grant object")
+    from dataclasses import asdict
+    return parse(project.json_bytes({"version":1,**asdict(grant)}))
+
 def external_path(path, root):
     p=Path(path).absolute()
     if any(q.is_symlink() or (hasattr(q,"is_junction") and q.is_junction()) for q in (p,*p.parents)):

@@ -169,12 +169,90 @@ sb.execute(root,state,sp.load(grant,root),Role.EXPLORER,["/usr/local/bin/python"
             self.assertIsNotNone(name,"Controller did not start workload")
             self.assertEqual(sb.recover(self.root,self.state)["runs"][0]["state"],"active")
             proc.kill();proc.wait(timeout=5)
+            # Watchdog must remove the workload before explicit recovery.
+            until=time.monotonic()+20
+            evidence=self.state/name/"watchdog.json"
+            while not evidence.is_file() and time.monotonic()<until:time.sleep(0.1)
+            self.assertTrue(evidence.is_file(),"Independent watchdog did not observe parent death")
+            self.assertEqual(json.loads(evidence.read_bytes()),{"trigger":"lease_closed","cleanup_confirmed":True})
+            backend=sb.Docker(self.state)
+            with self.assertRaises(res.ContractError):
+                backend.inspect(name)
             result=sb.recover(self.root,self.state,apply=True)
             self.assertEqual(result["runs"][0]["state"],"closed")
             self.assertTrue(result["runs"][0]["cleanup_confirmed"])
             self.assertFalse((self.state/name/"source").exists())
         finally:
             if proc.poll() is None:proc.kill();proc.wait(timeout=5)
+    def test_independent_deadline_on_stalled_controller(self):
+        # Stop the host controller (not its independently launched watchdog).
+        grant=self.parent/"deadline-grant.json"
+        grant.write_text(json.dumps({**self.data,"seconds":7}))
+        script=r'''
+import sys
+from pathlib import Path
+from aet import sandbox as sb, sandbox_policy as sp
+from aet.harness import Role
+root,state,grant=map(Path,sys.argv[1:])
+sb.execute(root,state,sp.load(grant,root),Role.EXPLORER,["python","-c","import time;time.sleep(90)"])
+'''
+        proc=subprocess.Popen([sys.executable,"-c",script,str(self.root),str(self.state),str(grant)],
+                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+        try:
+            end=time.monotonic()+6
+            name=None
+            while time.monotonic()<end and proc.poll() is None:
+                for path in self.state.glob("aet-*/run.json"):
+                    r=json.loads(path.read_bytes())
+                    if r["state"]=="running":
+                        try:
+                            if sb.Docker(self.state).inspect(r["name"])["State"]["Running"]:
+                                name=r["name"];break
+                        except res.ContractError:pass
+                if name:break
+                time.sleep(0.05)
+            self.assertIsNotNone(name)
+            import signal
+            os.kill(proc.pid,signal.SIGSTOP)
+            evidence=self.state/name/"watchdog.json"
+            end=time.monotonic()+15
+            while not evidence.is_file() and time.monotonic()<end:time.sleep(0.1)
+            self.assertTrue(evidence.is_file(),"Watchdog failed to enforce deadline")
+            self.assertEqual(json.loads(evidence.read_bytes()),{"trigger":"deadline","cleanup_confirmed":True})
+            with self.assertRaises(res.ContractError):
+                sb.Docker(self.state).inspect(name)
+            os.kill(proc.pid,signal.SIGCONT)
+            proc.wait(timeout=15)
+            record=json.loads((self.state/name/"run.json").read_bytes())
+            self.assertEqual(record["outcome"],"timed_out")
+            self.assertTrue(record["cleanup_confirmed"])
+        finally:
+            if proc.poll() is None:proc.kill();proc.wait(timeout=5)
+    def test_real_memory_pid_and_scratch_limits(self):
+        g=dataclasses.replace(self.grant,memory_mib=64,pids=16,disk_mib=16)
+        self.assertEqual(self.run_code("x=bytearray(256*1024*1024);print(len(x))",grant=g)["outcome"],"oom")
+        code=r'''
+import subprocess
+children=[]
+try:
+    for _ in range(100):
+        try: children.append(subprocess.Popen(["sleep","20"]))
+        except OSError: break
+    assert 0<len(children)<16
+finally:
+    for child in children:child.kill()
+    for child in children:child.wait()
+from pathlib import Path
+import errno
+try:
+    with Path("/tmp/fill").open("wb") as f:
+        for _ in range(32):f.write(b"x"*1048576)
+except OSError as e:
+    assert e.errno==errno.ENOSPC
+else:
+    raise AssertionError("scratch limit not enforced")
+'''
+        self.assertEqual(self.run_code(code,grant=g)["outcome"],"completed")
     def test_missing_image_denied(self):
         record=self.run_code("raise SystemExit(0)",grant=dataclasses.replace(self.grant,image="sha256:"+"0"*64))
         self.assertEqual(record["outcome"],"error")

@@ -140,7 +140,8 @@ class Docker:
             ids=self.require(["ps","-aq","--filter","name=^/"+name+"$",
                               "--filter","label="+LABEL+"="+name],remaining()).decode().split()
             for ident in ids:
-                self.require(["rm","-f","-v",ident],remaining())
+                # A concurrent watchdog may already have removed this same ID.
+                self.call(["rm","-f","-v",ident],remaining())
             left=self.require(["ps","-aq","--filter","name=^/"+name+"$"],remaining()).strip()
             return not left
         except (OSError,ValueError,subprocess.TimeoutExpired):
@@ -290,7 +291,7 @@ def drain(proc,deadline,limit,cancelled,channel=None):
 def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None):
     root=project.root_path(root)
     argv=command(argv)
-    grant=policy.effective(grant,project.load(root),role)
+    grant=policy.effective(policy.validate_grant(grant),project.load(root),role)
     state=init_state(root,state_path)
     name="aet-"+uuid.uuid4().hex
     run=state/name
@@ -301,6 +302,7 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
     journal=run/"run.json"
     snapshot=run/"source"
     proc=None
+    watchdog=None
     backend=None
     started=time.monotonic()
     create_uncertain=False
@@ -328,10 +330,22 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
             elif time.monotonic()-started>=grant.seconds:
                 record["outcome"]="timed_out"
             else:
+                # Real backend always gets an independent deadline/parent-death
+                # watchdog before any workload starts. Test doubles never launch Docker.
+                if docker_factory is Docker:
+                    from .sandbox_watchdog import Watchdog
+                    watchdog=Watchdog(state,name,started+grant.seconds,grant.cleanup_seconds)
+                    watchdog.ready(min(5,remaining()))
                 record["state"]="running"
                 save(journal,record)
                 proc=backend.start(name,channel is not None)
-                status,count=drain(proc,started+grant.seconds,grant.log_mib*policy.MIB,cancelled,channel)
+                def stop():
+                    return cancelled() or (watchdog is not None and watchdog.proc.poll() is not None)
+                status,count=drain(proc,started+grant.seconds,grant.log_mib*policy.MIB,stop,channel)
+                if time.monotonic()>=started+grant.seconds:
+                    status="timed_out"
+                elif watchdog is not None and watchdog.proc.poll() is not None:
+                    status="watchdog_failed"
                 record["output_bytes"]=count
                 record["outcome"]=status
                 if status=="exited":
@@ -366,6 +380,18 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                     record["cleanup_confirmed"]=backend.cleanup(name,grant.cleanup_seconds) and not create_uncertain
                 else:
                     record["cleanup_confirmed"]=True
+            if watchdog is not None:
+                # Closing the lease triggers one last idempotent removal.
+                # Failure of the watchdog is not silently treated as a pass.
+                observed=watchdog.finish(grant.cleanup_seconds)
+                record["watchdog"]=observed
+                if not observed.get("cleanup_confirmed"):
+                    record["cleanup_confirmed"]=False
+                if observed.get("trigger")=="deadline":
+                    record["outcome"]="timed_out"
+                    record["exit_code"]=None
+                elif observed.get("error") and record["outcome"]=="completed":
+                    record["outcome"]="watchdog_failed"
             if channel is not None:
                 channel.finished.set()
             if proc is not None:
