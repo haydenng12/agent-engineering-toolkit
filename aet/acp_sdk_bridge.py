@@ -23,8 +23,9 @@ def sdk():
         raise ContractError("Approved ACP SDK unavailable") from exc
 
 class SDKConnection:
-    def __init__(self,channel):
+    def __init__(self,channel,broker=None):
         self.channel=channel
+        self.broker=broker
         self.connection=None
         self.adapter=None
         self.pumps=[]
@@ -47,7 +48,17 @@ class SDKConnection:
             async def deny(self,*args,**kwargs):
                 raise RequestError.method_not_found("AET client capability denied")
             read_text_file=write_text_file=create_terminal=terminal_output=release_terminal=wait_for_terminal_exit=kill_terminal=deny
-            ext_method=ext_notification=create_elicitation=complete_elicitation=connect_mcp=disconnect_mcp=mcp_message=notify_mcp=deny
+            async def ext_method(self,method,params):
+                # ACP SDK supplies the vendor method without its leading underscore.
+                if method not in ("aet/service","_aet/service") or owner.broker is None:
+                    return await self.deny()
+                if owner.adapter._state!="prompting" or owner.adapter.session is None:
+                    return await self.deny()
+                try:
+                    return await owner.broker.call(params,owner.adapter.session.provider_session_id)
+                except ContractError:
+                    raise RequestError.method_not_found("AET service call denied") from None
+            ext_notification=create_elicitation=complete_elicitation=connect_mcp=disconnect_mcp=mcp_message=notify_mcp=deny
         a,b=socket.socketpair()
         try:
             reader,writer=await asyncio.open_connection(sock=a,limit=1024*1024)
@@ -117,6 +128,7 @@ class SDKConnection:
             if self.connection is not None:
                 await asyncio.wait_for(self.connection.close(),2)
         finally:
+            if self.broker is not None:self.broker.close()
             self.channel.close_input()
             for w in self.writers:w.close()
             for t in self.pumps:t.cancel()

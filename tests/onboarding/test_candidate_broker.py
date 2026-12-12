@@ -1,0 +1,85 @@
+import asyncio
+import base64
+from dataclasses import asdict,replace
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+from aet import project,sandbox as sb,sandbox_policy as sp,sandbox_apply as ap,service_broker as br
+from aet.harness import Role
+from contracts import res
+from test_sandbox import ProjectFixture,parse
+
+class CandidateTests(ProjectFixture,unittest.TestCase):
+    def test_validate_changes(self):
+        baseline={"files":[{"path":"src/main.py","sha256":project.digest(b"old")}]}
+        entry={"path":"src/main.py","operation":"replace","before_sha256":project.digest(b"old"),
+               "after_sha256":project.digest(b"new"),"data":base64.b64encode(b"new").decode(),"executable":False}
+        doc={"version":1,"base_snapshot":"sha256:"+"a"*64,"changes":[entry],"authorized":False,"provenance":"untrusted"}
+        self.assertEqual(ap.validate_changes(doc,parse(),baseline),[("src/main.py",b"new",False)])
+        for changes in ([{**entry,"path":"README.md"}],[{**entry,"path":"../x"}],
+                        [{**entry,"before_sha256":"bad"}],[{**entry,"after_sha256":"bad"}],
+                        [{**entry,"data":"%%%"}],[{**entry,"operation":"add"}],[{**entry,"operation":"unknown"}],
+                        [entry,entry],[{**entry,"operation":"delete"}],[{**entry,"executable":1}]):
+            with self.assertRaises(res.ContractError):ap.validate_changes({**doc,"changes":changes},parse(),baseline)
+        with self.assertRaises(res.ContractError):ap.validate_changes({**doc,"authorized":True},parse(),baseline)
+        with self.assertRaises(res.ContractError):ap.validate_changes({**doc,"changes":None},parse(),baseline)
+        delete={**entry,"operation":"delete","after_sha256":None,"data":None}
+        self.assertEqual(ap.validate_changes({**doc,"changes":[delete]},parse(),baseline),[("src/main.py",None,False)])
+
+    @unittest.skipUnless(sys.platform=="linux","Linux state")
+    def test_stage_and_reject_staleness(self):
+        (self.root/"app/src").mkdir(parents=True)
+        (self.root/"app/src/a.py").write_bytes(b"old")
+        fixture=Path(__file__).resolve().parents[2]/"fixtures/res-v1/service-project"
+        bundle=res.load_bundle(fixture)
+        g=replace(parse(),files=("app/src/a.py","README.md"),writable=("app/src",))
+        g=sp.effective(g,bundle,Role.IMPLEMENTER)
+        state=sb.init_state(self.root,self.parent/"state")
+        name="aet-"+"b"*32;run=state/name;run.mkdir()
+        source=self.parent/"baseline";baseline=sp.snapshot(self.root,g,source)
+        self.addCleanup(sb.remove_snapshot,source)
+        data=b"new";entry={"path":"app/src/a.py","operation":"replace","before_sha256":project.digest(b"old"),
+                            "after_sha256":project.digest(data),"data":base64.b64encode(data).decode(),"executable":False}
+        doc={"version":1,"base_snapshot":baseline["sha256"],"changes":[entry],"authorized":False,"provenance":"untrusted"}
+        raw=project.json_bytes(doc);digest="sha256:"+project.digest(raw)
+        record={"name":name,"state":"closed","cleanup_confirmed":True,"outcome":"completed","role":"implementer",
+                "project_root":str(self.root),"snapshot":baseline["sha256"],"proposal_sha256":digest,
+                "grant_sha256":"sha256:"+project.digest(project.json_bytes(asdict(g)))}
+        sb.save(run/"run.json",record);sb.save(run/"proposal.json",doc)
+        with patch("aet.sandbox_apply.project.load",return_value=bundle):
+            self.assertFalse(ap.stage(self.root,state,g,name)["applied"])
+            with self.assertRaises(res.ContractError):ap.stage(self.root,state,g,name,approved_digest="sha256:"+"0"*64,apply=True)
+            (self.root/"app/src/a.py").write_bytes(b"stale")
+            with self.assertRaises(res.ContractError):ap.stage(self.root,state,g,name)
+            (self.root/"app/src/a.py").write_bytes(b"old")
+            result=ap.stage(self.root,state,g,name,approved_digest=digest,apply=True)
+            self.assertTrue(result["applied"])
+            self.assertEqual((Path(result["candidate"])/"app/src/a.py").read_bytes(),data)
+            self.assertEqual((self.root/"app/src/a.py").read_bytes(),b"old")
+            with self.assertRaises(res.ContractError):ap.stage(self.root,state,g,name)
+
+class BrokerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_budget_and_identity(self):
+        route=br.Route("echo","http://127.0.0.1:8080/echo",1,1024,5)
+        broker=br.Broker([route],20)
+        params={"sessionId":"sid","route":"echo","text":"hello"}
+        for bad in ({**params,"route":"other"},{**params,"sessionId":"other"},{**params,"url":"http://host"},
+                    {**params,"text":"a"*1025}):
+            with self.assertRaises(res.ContractError):await broker.call(bad,"sid")
+        with patch("aet.service_broker.local_call",return_value={"text":"HELLO"}) as call:
+            self.assertEqual(await broker.call(params,"sid"),{"text":"HELLO"})
+            with self.assertRaises(res.ContractError):await broker.call(params,"sid")
+            call.assert_awaited_once()
+        broker.close()
+        with self.assertRaises(res.ContractError):await broker.call(params,"sid")
+        broker=br.Broker([route],20)
+        with patch("aet.service_broker.local_call",side_effect=OSError):
+            with self.assertRaises(OSError):await broker.call(params,"sid")
+        self.assertTrue(broker.closed)
+        with self.assertRaises(res.ContractError):br.Broker([route,route],20)
+        for url in ("https://example.com/echo","http://10.0.0.1:8080/echo","http://localhost:8080/echo",
+                    "http://127.0.0.1:8080/echo?secret=1","http://127.0.0.1:8080/../echo","http://127.0.0.1:bad/echo"):
+            with self.assertRaises(res.ContractError):br.validate_route(replace(route,endpoint=url))
+        with self.assertRaises(res.ContractError):br.validate_route(replace(route,kind="provider"))
