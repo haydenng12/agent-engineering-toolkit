@@ -53,6 +53,10 @@ def main(argv=None):
         p.add_argument("--location",action="append",default=None,help="Explicit repository-relative config directory")
         if name!="discover":
             p.add_argument("--apply",action="store_true")
+    exploration=sub.add_parser("explore",help="Optional agent-led onboarding handoff")
+    exploration.add_argument("operation",choices=["plan","import"])
+    exploration.add_argument("--result",type=Path)
+    exploration.add_argument("--apply",action="store_true")
     sub.add_parser("validate")
     recovery=sub.add_parser("recover")
     recovery.add_argument("--apply",action="store_true")
@@ -120,6 +124,16 @@ def main(argv=None):
             result=proposal if args.action=="discover" else {
                 **project.initialize(root,proposal,apply=args.apply),
                 "hints":proposal["hints"],"authorized":False}
+        elif args.action=="explore":
+            from . import exploration
+            if args.operation=="plan":
+                if args.result is not None or args.apply:
+                    raise res.ContractError("Explore plan is read-only")
+                result=exploration.plan(root)
+            else:
+                if args.result is None:
+                    raise res.ContractError("Explore import requires --result")
+                result=exploration.import_result(root,exploration.load_result(args.result),apply=args.apply)
         elif args.action=="recover":
             result=transactions.recover(root,apply=args.apply)
         elif args.action=="configure":

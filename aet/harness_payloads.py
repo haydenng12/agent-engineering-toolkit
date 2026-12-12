@@ -23,6 +23,10 @@ def validate_payload(req,payload):
         raise ContractError("Invalid structured harness payload")
     if payload["role"]!=req.role.value:
         raise ContractError("Harness payload role mismatch")
+    if req.role is Role.EXPLORER:
+        from .exploration import validate_shape
+        validate_shape(payload)
+        return payload
     if req.role is Role.IMPLEMENTER:
         paths=payload["changed_paths"]
         if len({path.casefold() for path in paths})!=len(paths):

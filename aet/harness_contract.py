@@ -176,7 +176,7 @@ def negotiate(req, cap, controls, auth):
         (cap.model_selection,"requested model cannot be verified"),
         (controls.isolation,"external isolation not established"),
         (controls.deadline,"trusted deadline enforcement not established"),
-        (req.role is not Role.REVIEWER or controls.readonly,"reviewer read-only isolation not established")):
+        (req.role not in (Role.REVIEWER,Role.EXPLORER) or controls.readonly,"read-only isolation not established for reviewer/explorer")):
         if not supported:
             blockers.append(reason)
     for limit,hard,enforced,usage,label in (

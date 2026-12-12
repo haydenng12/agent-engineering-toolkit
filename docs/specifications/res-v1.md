@@ -62,3 +62,7 @@ All modes retain sandbox enforcement, bounded revisions, protected tests, indepe
 ### Harness profiles (compatible RES v1 extension)
 
 The implementer/reviewer selection record accepts exactly one of `adapter` (legacy identifier) or `profile` (logical operator-owned harness profile), plus `model`. Existing records remain valid but managed harness planning requires an explicit profile; no implicit migration of provider names. Profile registry and versioned contract are described in [harness integration](../architecture/harness-contract.md).
+
+### Optional agent-assisted onboarding
+
+For an existing codebase, a user may explicitly request an exploratory agent to inspect source, configs, tests and docs. Exploration is an additional answer producer, not a replacement for bounded discovery, questionnaire, existing manifests, or ordinary manifest-driven workflows. It must return standard RES records with evidence and leave unestablished fields unknown. Import validates the entire existing RES bundle and uses the existing questionnaire transaction and generated README. Agent proposals remain inferred; existing records and authority declarations are not silently replaced. See [agent-assisted onboarding](agent-assisted-onboarding.md).
