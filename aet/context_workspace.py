@@ -24,7 +24,7 @@ def digest(value):
 
 def compiler_identity():
     from importlib.resources import files
-    names=("context_workspace.py","icm.py","icm_upstream.py","workflow.py","context_map.py","dependency_analysis.py","dependency_parser.cjs","harness_contract.py","acp_adapter.py","acp_sdk_bridge.py")
+    names=("context_workspace.py","artifacts.py","icm.py","icm_upstream.py","workflow.py","context_map.py","dependency_analysis.py","dependency_parser.cjs","harness_contract.py","acp_adapter.py","acp_sdk_bridge.py")
     return digest({name:project.digest(files("aet").joinpath(name).read_bytes()) for name in names})
 
 def task_input(root,path):
@@ -129,16 +129,9 @@ def assemble(root,role,task_path,references,max_bytes,artifact_store=None,*,temp
         if artifact_store is None:raise res.ContractError("Referenced working artifacts require an approved artifact store")
         store=project.root_path(sp.external_path(artifact_store,root))
         for identity in identities:
-            filename="sha256-"+identity[7:]+".txt"
-            path=project.path_at(store,filename)
-            info=path.stat()
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
-                raise res.ContractError("Working artifact must be a regular non-hardlinked file")
-            raw=project.read_bytes(store,filename,MAX_FILE)
-            if b"\0" in raw or "sha256:"+project.digest(raw)!=identity:
-                raise res.ContractError("Working artifact identity mismatch")
-            try:raw.decode("utf-8")
-            except UnicodeError as exc:raise res.ContractError("Working artifact must be UTF-8") from exc
+            from .artifacts import filename as artifact_filename,read as read_artifact
+            filename=artifact_filename(identity)
+            raw=read_artifact(store,identity)
             target=stage+"/input/"+filename
             content[target]=raw
             artifacts.append({"path":target,"sha256":identity,

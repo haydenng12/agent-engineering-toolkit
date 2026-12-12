@@ -36,7 +36,7 @@ def render(report):
       "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">"
       "<title>AET ICM workspace map</title><style>body{font:16px system-ui;max-width:1000px;margin:3rem auto;padding:0 1.5rem;color:#172b4d;background:#f7f9fc}"
       "h1,h2{color:#163b62}section{background:white;padding:1.2rem 1.6rem;margin:1rem 0;border:1px solid #d8e1eb;border-radius:12px}"
-      "code{overflow-wrap:anywhere}li{margin:.5rem 0}table{width:100%;border-collapse:collapse}td{padding:.5rem;border-bottom:1px solid #e0e6ed}</style></head>"
+      "svg{width:100%;height:auto}code{overflow-wrap:anywhere}li{margin:.5rem 0}table{width:100%;border-collapse:collapse}td{padding:.5rem;border-bottom:1px solid #e0e6ed}</style></head>"
       "<body><h1>ICM workspace map</h1><p>Structural walk validated using pinned ICM Architect. Not a verification verdict.</p>"
       "<section><h2>Entry route</h2><p>"+escape(route)+"</p><p>Role: "+escape(report["role"])+" · Context bytes: "+str(report["bytes"])+" / "+str(report["max_bytes"])+"</p>"
       "<p><code>"+escape(report["context_sha256"])+"</code></p></section><section><h2>Reference graph</h2><ul>"+edges+

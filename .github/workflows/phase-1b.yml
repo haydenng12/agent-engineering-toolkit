@@ -31,6 +31,8 @@ jobs:
       - run: python -m pip install --no-deps --no-build-isolation .
       - run: python -m pip check
       - run: python tools/check_ci_cost_policy.py
+      - name: Verify pinned ICM distribution from installed package
+        run: python -I -c "from aet.icm_upstream import distribution; print(distribution()[0])"
       - run: python -m coverage run --branch --include="aet/*" -m unittest discover -s tests/onboarding -v
       - run: python -m coverage report -m
       - run: python -m coverage json -o coverage-onboarding.json

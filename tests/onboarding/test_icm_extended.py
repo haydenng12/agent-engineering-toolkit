@@ -118,9 +118,18 @@ class ExtendedICM(unittest.TestCase):
         with self.assertRaises(res.ContractError):workflow.select(self.bundle,invalid,"02_implement","implementer",[])
     def test_progressive_delivery_boundaries(self):
         from test_harness_v2 import request,capability,controls
-        spec=cw.plan(self.root,"implementer",self.task,delivery="progressive")
+        definition=workflow.load(self.root,"bugfix")
+        definition["references"]=[{"path":"notes.md","roles":["implementer"],"components":[],"required":False}]
+        wf=self.parent/"workflow.json";wf.write_bytes(project.json_bytes(definition))
+        store=self.parent/"artifacts";store.mkdir()
+        raw=b'{"role":"explorer","synthetic":true}'
+        identity="sha256:"+project.digest(raw)
+        (store/("sha256-"+identity[7:]+".txt")).write_bytes(raw)
+        self.fixture.write_task(dict(self.fixture.task,stage_inputs={"01_explore":identity}))
+        options=dict(workflow_path=wf,stage_id="02_implement",artifact_store=store,delivery="progressive")
+        spec=cw.plan(self.root,"implementer",self.task,**options)
         output=self.parent/"view"
-        cw.prepare(self.root,"implementer",self.task,[],32768,output,spec["context_sha256"],delivery="progressive")
+        cw.prepare(self.root,"implementer",self.task,[],32768,output,spec["context_sha256"],**options)
         req=request(snapshot=self.fixture.d,policy=self.fixture.d,context=cw.harness_context(output,spec["context_sha256"]),context_sha256=spec["context_sha256"],context_delivery="progressive")
         self.assertFalse(h.negotiate(req,dataclasses.replace(capability(),context_package=True),controls(),h.Auth.NONE).compatible)
         for altered in (dataclasses.replace(req,context_delivery="bad"),dataclasses.replace(req,context_sha256=None)):
@@ -136,9 +145,9 @@ class ExtendedICM(unittest.TestCase):
                 assert "_shared/policy.md" not in initial
                 for invalid in ({"sessionId":"other","path":"_shared/policy.md"},{"sessionId":"sid","path":"../outside"}):
                     with self.outer.assertRaises(res.ContractError):self.adapter.read_context(invalid)
-                if self.mode=="all":
+                if self.mode in ("all","optional"):
                     for entry in data["context_catalog"]:
-                        if entry["path"] in initial:continue
+                        if entry["path"] in initial or (not entry["required"] and self.mode=="all"):continue
                         retrieved=self.adapter.read_context({"sessionId":"sid","path":entry["path"]})
                         assert retrieved["sha256"]==entry["sha256"]
                     with self.outer.assertRaises(res.ContractError):self.adapter.read_context({"sessionId":"sid","path":"_shared/policy.md"})
@@ -149,13 +158,15 @@ class ExtendedICM(unittest.TestCase):
                 return {"stopReason":"end_turn"}
             async def close(self):pass
         async def run():
-            for mode in ("all","skip","flood"):
+            for mode in ("all","optional","skip","flood"):
                 peer=Peer(mode);peer.outer=self
                 adapter=ACPAdapter(peer,"/workspace",context_package=output);peer.adapter=adapter
                 self.assertTrue(adapter.capabilities().progressive_context)
                 with self.assertRaises(res.ContractError):adapter.read_context({})
                 session=await adapter.start(req)
-                if mode=="all":await adapter.prompt(session)
+                if mode in ("all","optional"):
+                    await adapter.prompt(session)
+                    self.assertEqual(bool(set(spec["optional"]).intersection(adapter._context_reads)),mode=="optional")
                 else:
                     with self.assertRaises(res.ContractError):await adapter.prompt(session)
                 await adapter.close()
@@ -244,3 +255,97 @@ class ExtendedICM(unittest.TestCase):
                 if task["evidence"]:
                     self.fixture.write_task(dict(task,evidence=[]))
                     with self.assertRaises(res.ContractError):cw.plan(self.root,stage["role"],self.task,**opts)
+
+    def test_artifact_store(self):
+        from aet import artifacts
+        from filelock import FileLock
+        store=self.parent/"store";store.mkdir()
+        source=self.parent/"source.txt";source.write_bytes(b"working artifact\n")
+        plan=artifacts.plan(self.root,source);identity=plan["artifact_sha256"]
+        self.assertEqual(plan["bytes"],17)
+        self.assertFalse(artifacts.add(self.root,store,source,identity)["reused"])
+        self.assertTrue(artifacts.add(self.root,store,source,identity)["reused"])
+        self.assertEqual(artifacts.inspect(self.root,store,identity),plan)
+        self.assertEqual(artifacts.read(store,identity),source.read_bytes())
+        with FileLock(str(store/".aet-artifacts.lock"),timeout=0):
+            with self.assertRaises(res.ContractError):artifacts.add(self.root,store,source,identity)
+        for raw in (b"",b"\0",b"\xff",b"x"*(artifacts.MAX_BYTES+1)):
+            source.write_bytes(raw)
+            with self.assertRaises(res.ContractError):artifacts.plan(self.root,source)
+        source.write_bytes(b"changed")
+        with self.assertRaises(res.ContractError):artifacts.add(self.root,store,source,identity)
+        source.write_bytes(b"working artifact\n")
+        target=store/plan["filename"];target.write_bytes(b"corrupted")
+        with self.assertRaises(res.ContractError):artifacts.inspect(self.root,store,identity)
+        with self.assertRaises(res.ContractError):artifacts.add(self.root,store,source,identity)
+        with self.assertRaises(res.ContractError):artifacts.plan(self.root,self.root/"notes.md")
+        with self.assertRaises(res.ContractError):artifacts.file_bytes(store)
+        target.unlink()
+        def call(*args):
+            with contextlib.redirect_stdout(io.StringIO()) as out,contextlib.redirect_stderr(io.StringIO()):
+                code=cli.main(["--project",str(self.root),"artifact",*args])
+            return code,json.loads(out.getvalue()) if out.getvalue() else None
+        self.assertEqual(call("plan","--source",str(source))[1],plan)
+        self.assertEqual(call("add","--source",str(source),"--store",str(store),"--approve-digest",identity,"--apply")[0],0)
+        self.assertEqual(call("inspect","--store",str(store),"--approve-digest",identity)[1],plan)
+        for op in ("plan","add","inspect"):self.assertEqual(call(op)[0],2)
+
+    def test_invalid_locked_context_contracts(self):
+        # Recompute a synthetic operator digest to exercise semantic validation
+        # beyond ordinary tamper detection. Never treat these as valid approvals.
+        spec=cw.plan(self.root,"explorer",self.task)
+        workspace=self.parent/"view"
+        cw.prepare(self.root,"explorer",self.task,[],32768,workspace,spec["context_sha256"])
+        path=workspace/"context-lock.json"
+        def rewrite(update):
+            lock=copy.deepcopy(spec)
+            update(lock)
+            lock.pop("context_sha256",None)
+            lock["context_sha256"]=cw.digest(lock)
+            path.write_bytes(project.json_bytes(lock))
+            return lock["context_sha256"]
+        mutations=[
+            lambda x:x.update(role="unknown"),
+            lambda x:x.update(stage="02_wrong"),
+            lambda x:x.update(compiler_sha256=self.fixture.d),
+            lambda x:x.update(upstream={}),
+            lambda x:x.update(files=[]),
+            lambda x:x["references"].append({}),
+            lambda x:x["references"][0].update(source=None),
+            lambda x:x["references"][0].update(source="notes.md"),
+            lambda x:x["references"][0].update(path="_shared/unknown.md"),
+            lambda x:x.update(optional=["_shared/project.md"]),
+            lambda x:x.update(artifacts=[{}]),
+            lambda x:x["files"][0].update(path="outside"),
+            lambda x:x["files"][0].update(bytes=0),
+            lambda x:x.update(bytes=1),
+        ]
+        for mutate in mutations:
+            with self.subTest(mutation=mutations.index(mutate)):
+                with self.assertRaises(res.ContractError):cw.validate(workspace,rewrite(mutate))
+        path.write_bytes(project.json_bytes(spec))
+        with patch("aet.context_workspace.icm_upstream.walk",side_effect=res.ContractError("fixture failure")):
+            target=self.parent/"failed"
+            with self.assertRaises(res.ContractError):cw.prepare(self.root,"explorer",self.task,[],32768,target,spec["context_sha256"])
+            self.assertFalse(target.exists())
+        for field,value in (("stage_inputs",[]),("stage_inputs",{"01_explore":"bad"})):
+            self.fixture.write_task(dict(self.fixture.task,**{field:value}))
+            with self.assertRaises(res.ContractError):cw.plan(self.root,"explorer",self.task)
+        self.fixture.write_task(self.fixture.task)
+        with self.assertRaises(res.ContractError):cw.plan(self.root,"explorer",self.task,analysis={})
+
+    def test_cold_walk_denies_missing_and_wrong_inputs(self):
+        plan=cw.plan(self.root,"explorer",self.task)
+        output=self.parent/"view"
+        cw.prepare(self.root,"explorer",self.task,[],32768,output,plan["context_sha256"])
+        lock,content,_=cw.capture(output,plan["context_sha256"])
+        key=lock["stage"]+"/CONTEXT.md"
+        raw=content[key]
+        for altered in (raw.replace(b"## Inputs",b"## Missing"),
+                        raw.replace(b"task.json",b"../outside.txt"),
+                        raw.replace(b"Working (this run)",b"Unexpected"),
+                        raw.replace(b"findings.json",b"wrong.json"),
+                        raw.replace(b"[reference](../_shared/project.md)",b"[reference](../_shared/architecture.md)")):
+            with self.assertRaises(res.ContractError):upstream.validate_routes(lock,dict(content,**{key:altered}))
+        with patch("aet.icm_upstream.subprocess.run",return_value=Mock(returncode=1,stdout=b"failure")):
+            with self.assertRaises(res.ContractError):upstream.walk(lock,content)

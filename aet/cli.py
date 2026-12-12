@@ -83,6 +83,12 @@ def main(argv=None):
     context.add_argument("--max-bytes",type=int,default=32768)
     context.add_argument("--output",type=Path)
     context.add_argument("--approve-digest")
+    artifact=sub.add_parser("artifact",help="Manage explicit digest-addressed working artifacts")
+    artifact.add_argument("operation",choices=["plan","add","inspect"])
+    artifact.add_argument("--source",type=Path)
+    artifact.add_argument("--store",type=Path)
+    artifact.add_argument("--approve-digest")
+    artifact.add_argument("--apply",action="store_true")
     exploration=sub.add_parser("explore",help="Optional agent-led onboarding handoff")
     exploration.add_argument("operation",choices=["plan","import"])
     exploration.add_argument("--result",type=Path)
@@ -224,6 +230,17 @@ def main(argv=None):
                     if args.output is None or not args.approve_digest:raise res.ContractError("Context operation requires workspace and approved digest")
                     if args.operation=="prepare":result=cw.prepare(root,args.role,args.task,args.reference,args.max_bytes,args.output,args.approve_digest,**options)
                     else:result=cw.freshness(root,args.output,args.approve_digest,args.role,args.task,args.reference,args.max_bytes,**options)
+        elif args.action=="artifact":
+            from . import artifacts
+            if args.operation=="plan":
+                if args.source is None or args.apply:raise res.ContractError("Artifact plan is read-only and requires source")
+                result=artifacts.plan(root,args.source)
+            elif args.operation=="add":
+                if not all((args.store,args.source,args.approve_digest,args.apply)):raise res.ContractError("Artifact add requires store, source and exact approval")
+                result=artifacts.add(root,args.store,args.source,args.approve_digest)
+            else:
+                if not args.store or not args.approve_digest or args.apply:raise res.ContractError("Artifact inspection requires store and digest")
+                result=artifacts.inspect(root,args.store,args.approve_digest)
         elif args.action=="explore":
             from . import exploration
             if args.operation=="plan":
