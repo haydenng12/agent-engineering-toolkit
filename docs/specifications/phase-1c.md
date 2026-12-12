@@ -30,3 +30,7 @@ Unique run ID, durable journal outside workspace, OS-backed run lock, explicit p
 ## Acceptance
 
 Unit tests inspect policy and configuration, reject escalation and unsupported paths, exercise bounded transport and cleanup/recovery with doubles. Free public Linux PR integration uses an actual Docker fixture image (tag resolved to exact ID and printed digest for that run; production images require reviewed provenance), checks actual isolation/cgroups, writable scope, timeout, cancellation, output limit, concurrent workspaces and killed controller recovery. No paid provider calls. Missing Docker/image/controls are failures, not skipped passes. Quick tests run on ordinary pushes; real Docker integration only PR/certification/manual. Keep existing coverage floors. Report exact-head evidence and limitations. Full Phase 1C gate still requires stronger hostile-workload backend, broader compatibility, host-wide accounting, mediated network, managed harness integration and trusted policy/evidence. Do not claim production-ready containment.
+
+## Hardening follow-up
+
+See [sandbox-hardening.md](sandbox-hardening.md) for immutable Git staging, proposed change export, cross-state reservations, pinned dependency acquisition, stronger runtime qualification and official ACP SDK transport. These additions are candidates until their specific tests pass. No automatic host application or provider egress.
