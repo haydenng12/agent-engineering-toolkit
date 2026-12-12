@@ -63,6 +63,8 @@ def main(argv=None):
     sandbox.add_argument("--grant",type=Path)
     sandbox.add_argument("--role",choices=["implementer","reviewer","explorer"],default="explorer")
     sandbox.add_argument("--apply",action="store_true")
+    sandbox.add_argument("--commit",help="Full approved immutable Git commit ID")
+    sandbox.add_argument("--export",action="store_true",help="Save bounded untrusted change proposal (offline implementer only)")
     sandbox.add_argument("--command-json",help="Explicit operator-approved argv as JSON")
     sub.add_parser("validate")
     recovery=sub.add_parser("recover")
@@ -161,7 +163,7 @@ def main(argv=None):
                 else:
                     if not args.apply or args.command_json is None:
                         raise res.ContractError("Sandbox run requires --apply and explicit --command-json")
-                    result=sandbox.execute(root,args.state,grant,role,json.loads(args.command_json))
+                    result=sandbox.execute(root,args.state,grant,role,json.loads(args.command_json),commit=args.commit,export=args.export)
                     result["clean"]=result["outcome"]=="completed" and result["cleanup_confirmed"]
         elif args.action=="recover":
             result=transactions.recover(root,apply=args.apply)

@@ -140,6 +140,16 @@ for name in ("/workspace/README.md","/workspace/app/tests/test.py","/workspace/A
             records=[f.result(timeout=60) for f in futures]
         self.assertTrue(all(r["outcome"]=="completed" for r in records))
         self.assertNotEqual(records[0]["name"],records[1]["name"])
+    def test_export_changes_without_host_mutation(self):
+        record=sb.execute(self.root,self.state,self.grant,Role.IMPLEMENTER,
+            ["python","-c","from pathlib import Path; Path('app/src/main.py').write_text('VALUE=43\n'); Path('app/src/new.py').write_text('new\n')"],export=True)
+        self.assertEqual(record["outcome"],"completed",record)
+        self.assertTrue(record["cleanup_confirmed"])
+        proposal=json.loads((self.state/record["name"]/"proposal.json").read_bytes())
+        self.assertEqual([c["operation"] for c in proposal["changes"]],["replace","add"])
+        self.assertFalse(proposal["authorized"])
+        self.assertEqual((self.root/"app/src/main.py").read_text(),"VALUE=42\n")
+        self.assertFalse((self.root/"app/src/new.py").exists())
     def test_aggregate_admission(self):
         state=sb.init_state(self.root,self.state)
         (state/"limits.json").write_text(json.dumps({**sb.DEFAULT_LIMITS,"max_runs":1}))

@@ -64,8 +64,8 @@ def parse(raw):
         raise res.ContractError("Invalid sandbox grant")
     if not isinstance(d["image"],str) or not re.fullmatch(r"sha256:[a-f0-9]{64}",d["image"]):
         raise res.ContractError("Approve an exact local image ID, not a mutable tag")
-    if d["runtime"]!="runc":
-        raise res.ContractError("Only the initial runc backend is supported")
+    if d["runtime"] not in ("runc","runsc"):
+        raise res.ContractError("Unsupported sandbox runtime")
     try:
         if not isinstance(d["roles"],list) or not d["roles"]:
             raise ValueError()

@@ -60,7 +60,7 @@ def command(argv):
         raise res.ContractError("Invalid executable")
     return list(argv)
 
-def create_args(name,grant,snapshot,argv,interactive=False):
+def create_args(name,grant,snapshot,argv,interactive=False,export=False):
     # Split total writable tmpfs budget; /dev/shm and /tmp also count.
     disk=grant.disk_mib*policy.MIB
     shm=4*policy.MIB
@@ -86,7 +86,11 @@ def create_args(name,grant,snapshot,argv,interactive=False):
     args.extend(["--tmpfs",tmpfs("/tmp")])
     for path in grant.writable:
         args.extend(["--tmpfs",tmpfs("/workspace/"+path)])
-    return args+[grant.image,"-I","-S","-c",BOOTSTRAP,json.dumps({"writable":grant.writable}),*command(argv)]
+    bootstrap=BOOTSTRAP
+    if export:
+        from .sandbox_export import COLLECTOR
+        bootstrap=BOOTSTRAP[:BOOTSTRAP.index("# Python process is replaced")]+COLLECTOR
+    return args+[grant.image,"-I","-S","-c",bootstrap,json.dumps({"writable":grant.writable}),*command(argv)]
 
 class Docker:
     """Trusted local CLI; do not inherit Docker contexts or credential environment."""
@@ -319,7 +323,7 @@ class Duplex:
         except queue.Empty:
             return None
 
-def drain(proc,deadline,limit,cancelled,channel=None):
+def drain(proc,deadline,limit,cancelled,channel=None,capture=None):
     """Separate stdout and stderr; cap aggregate output and protocol input."""
     count=sent=0
     pending=b""
@@ -366,17 +370,24 @@ def drain(proc,deadline,limit,cancelled,channel=None):
                 count+=len(data)
                 if count>limit:
                     return "output_limit",count
+                if capture is not None and key.fileobj is proc.stdout:
+                    if len(capture)+len(data)>8*1024*1024:
+                        return "output_limit",count
+                    capture.extend(data)
                 if channel is not None and key.fileobj is proc.stdout:
                     try:
                         channel.outbound.put_nowait(data)
                     except queue.Full:
                         return "transport_backpressure",count
 
-def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None):
+def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False):
     root=project.root_path(root)
     argv=command(argv)
     grant=policy.effective(policy.validate_grant(grant),project.load(root),role)
+    if export and (role is not Role.IMPLEMENTER or not grant.writable or channel is not None):
+        raise res.ContractError("Export requires offline writable implementation workload")
     state=init_state(root,state_path)
+    capture=bytearray() if export else None
     name="aet-"+uuid.uuid4().hex
     run=state/name
     record={"version":1,"name":name,"state":"preparing","role":role.value,
@@ -396,14 +407,20 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
         return left
     with admit(state,run,grant,record):
         try:
-            record["snapshot"]=policy.snapshot(root,grant,snapshot)["sha256"]
+            if commit is None:
+                staged=policy.snapshot(root,grant,snapshot)
+            else:
+                from .sandbox_git import materialize
+                staged=materialize(root,grant,snapshot,commit)
+                record["git_commit"]=staged["commit"]
+            record["snapshot"]=staged["sha256"]
             record["grant_sha256"]="sha256:"+project.digest(project.json_bytes(asdict(grant)))
             backend=docker_factory(state)
             record["backend"]=backend.info(grant,timeout=min(15,remaining()))
             record["state"]="creating"
             save(journal,record)
             create_uncertain=True
-            backend.require(create_args(name,grant,snapshot,argv,channel is not None),timeout=min(15,remaining()))
+            backend.require(create_args(name,grant,snapshot,argv,channel is not None,export),timeout=min(15,remaining()))
             create_uncertain=False
             assert_config(backend.inspect(name,timeout=min(10,remaining())),grant,snapshot,channel is not None)
             if cancelled():
@@ -422,7 +439,7 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                 proc=backend.start(name,channel is not None)
                 def stop():
                     return cancelled() or (watchdog is not None and watchdog.proc.poll() is not None)
-                status,count=drain(proc,started+grant.seconds,grant.log_mib*policy.MIB,stop,channel)
+                status,count=drain(proc,started+grant.seconds,grant.log_mib*policy.MIB,stop,channel,capture)
                 if time.monotonic()>=started+grant.seconds:
                     status="timed_out"
                 elif watchdog is not None and watchdog.proc.poll() is not None:
@@ -439,6 +456,11 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                         raise res.ContractError("Invalid exit status")
                     record["exit_code"]=code
                     record["outcome"]="oom" if observation.get("OOMKilled") else ("completed" if code==0 else "failed")
+                    if export and record["outcome"]=="completed":
+                        from .sandbox_export import proposal
+                        candidate=proposal(bytes(capture),snapshot,grant,record["snapshot"])
+                        save(run/"proposal.json",candidate)
+                        record["proposal_sha256"]="sha256:"+project.digest(project.json_bytes(candidate))
         except subprocess.TimeoutExpired:
             record["outcome"]="timed_out"
         except (OSError,ValueError,KeyError,TypeError) as exc:
@@ -481,6 +503,9 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                 for stream in (proc.stdin,proc.stdout,proc.stderr):
                     if stream:
                         stream.close()
+            if record["outcome"]!="completed" or not record["cleanup_confirmed"]:
+                (run/"proposal.json").unlink(missing_ok=True)
+                record.pop("proposal_sha256",None)
             if record["cleanup_confirmed"]:
                 remove_snapshot(snapshot)
             record["state"]="closed" if record["cleanup_confirmed"] else "cleanup_pending"
