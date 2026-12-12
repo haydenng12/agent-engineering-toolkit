@@ -22,6 +22,10 @@
     "assets/templates/plan.md": "27e28452f7860f53adb1c4007d561718e057abc6",
     "assets/templates/claim.md": "ebfbfd000546b5f992eb022055833e93bc684c82",
     "assets/templates/bundle-schema.md": "74aae6436c7f7e8b70c21ccaff466a5138dcece5",
-    "assets/templates/keep-out.txt": "03ba0ecf79a1ca96dbe19064031a23dc32972707"
+    "assets/templates/keep-out.txt": "03ba0ecf79a1ca96dbe19064031a23dc32972707",
+    "scripts/links.py": "2f363aedbdcd652349ce9b83045e0f8521262c7c",
+    "scripts/viz.py": "38153246d68cc5bc3e0b357f05ecff3381068362",
+    "scripts/index.py": "ac77eb9ef3285f2ece1d030bf77aa9e6e1db328c",
+    "scripts/quotes.py": "8bf2a4a0dba69a39d641fc1ead4c1f1962ca02fd"
   }
 }
