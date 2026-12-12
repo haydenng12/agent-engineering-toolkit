@@ -11,7 +11,7 @@ from .environment_contract import Capabilities
 
 class DockerBackend:
     def capabilities(self):
-        return Capabilities("docker-linux-v1",("runc","runsc"),("local","sidecars"))
+        return Capabilities("docker-linux-v1",("runc","runsc"),("local","sidecars"),unsupported_pairs=(("runsc","sidecars"),))
 
     def execute(self,root,state,grant,spec,diagnostic_sink=None):
         runner=files("aet").joinpath("environment_mock_worker.py").read_text(encoding="utf-8")+"\n"+files("aet").joinpath("environment_worker.py").read_text(encoding="utf-8")
@@ -25,4 +25,4 @@ class DockerBackend:
         if diagnostic_sink is not None:extra["diagnostic_sink"]=diagnostic_sink
         if spec["topology"]=="sidecars" and any(s["adapter"]!="sqlite" for s in spec["services"]):
             extra.update(sidecars=spec["services"],argv_factory=make_argv)
-        return sandbox.execute(root,state,grant,Role.IMPLEMENTER,make_argv([]),expected_manifest=spec["manifest_sha256"],expected_grant=spec["grant_sha256"],expected_snapshot=spec["snapshot_sha256"],**extra)
+        return sandbox.execute(root,state,grant,Role.IMPLEMENTER,make_argv([]),expected_manifest=spec["manifest_sha256"],expected_grant=spec["grant_sha256"],expected_snapshot=spec["snapshot_sha256"],environment_lock=spec["environment_lock"],**extra)

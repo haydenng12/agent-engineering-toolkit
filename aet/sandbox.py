@@ -402,7 +402,7 @@ def drain(proc,deadline,limit,cancelled,channel=None,capture=None,diagnostic=Non
                     except queue.Full:
                         return "transport_backpressure",count
 
-def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False,expected_manifest=None,expected_grant=None,expected_snapshot=None,sidecars=None,argv_factory=None,diagnostic_sink=None):
+def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False,expected_manifest=None,expected_grant=None,expected_snapshot=None,sidecars=None,argv_factory=None,diagnostic_sink=None,environment_lock=None):
     root=project.root_path(root)
     argv=command(argv)
     if sidecars is not None and (docker_factory is not Docker or export or channel is not None or argv_factory is None):
@@ -415,6 +415,11 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
         raise res.ContractError("Grant changed after environment approval")
     if export and (role is not Role.IMPLEMENTER or not grant.writable or channel is not None):
         raise res.ContractError("Export requires offline writable implementation workload")
+    if environment_lock is not None:
+        from .environment_contract import validate_lock
+        validate_lock(environment_lock)
+        if any(environment_lock[k]!=v for k,v in (("manifest_sha256",expected_manifest),("grant_sha256",expected_grant),("snapshot_sha256",expected_snapshot))):
+            raise res.ContractError("Environment lock does not match approved execution")
     state=init_state(root,state_path)
     capture=bytearray() if export else None
     name="aet-"+uuid.uuid4().hex
@@ -437,6 +442,9 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
         return left
     with admit(state,run,grant,record,global_accounting=docker_factory is Docker):
         try:
+            if environment_lock is not None:
+                save(run/"environment-lock.json",environment_lock)
+                record["environment_lock_sha256"]=environment_lock["lock_sha256"]
             if commit is None:
                 staged=policy.snapshot(root,grant,snapshot)
             else:

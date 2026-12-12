@@ -1,10 +1,6 @@
 """Manifest-driven offline environment plans; external digest approval required."""
-import base64
 from dataclasses import asdict
-import json
 import stat
-from importlib.resources import files
-from pathlib import PurePosixPath
 
 from contracts import res
 from . import adapters, project, sandbox, sandbox_policy as sp
@@ -152,8 +148,9 @@ def plan(root,grant,mode,topology="local",registry=None,*,backend=None):
     if len(services)>8 or len(steps)>64 or len(runtimes)>2:
         raise res.ContractError("Environment plan exceeds supported dimensions")
     if topology=="sidecars":
-        from .environment_sidecars import allocation
+        from .environment_sidecars import allocation, ports
         allocation(grant,services)
+        ports(services)
     result={"version":1,"topology":topology,"mode":mode,"manifest_sha256":digest(bundle),"grant_sha256":digest(asdict(grant)),
             "source":source,"snapshot_sha256":digest(source),"runtimes":runtimes,"services":services,"steps":steps,
             "seconds":grant.seconds,"image":grant.image,"runtime":grant.runtime}

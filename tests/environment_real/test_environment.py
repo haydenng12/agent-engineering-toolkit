@@ -98,6 +98,10 @@ class RealEnvironmentTests(unittest.TestCase):
         result=e.run(self.root,self.state,self.grant,mode,spec["plan_sha256"],topology)
         print("Environment observation:",json.dumps(result),flush=True)
         self.assertTrue(result["workload"]["cleanup_confirmed"])
+        from aet.environment_contract import validate_lock
+        locked=json.loads((self.state/result["workload"]["name"]/"environment-lock.json").read_bytes())
+        self.assertEqual(validate_lock(locked)["lock_sha256"],result["environment_lock_sha256"])
+        if result["clean"]:self.assertTrue(result["identity_observed"])
         return result
     def test_full_fresh_twice(self):
         for _ in range(2):

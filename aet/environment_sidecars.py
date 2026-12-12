@@ -29,15 +29,22 @@ def allocation(grant,services):
         raise res.ContractError("Insufficient resources for isolated services")
     return main,[replace(grant,writable=(),image=s.get("image") or grant.image,**a) for s,a in zip(children,allocations)]
 
-def descriptors(services):
-    result=[]
-    ports=set()
-    run_secret=secrets.token_hex(32)
+def ports(services):
+    result={}
     for index,s in enumerate(services):
         if s["adapter"] in KINDS:
             port=s["profile"]["port"] if s["adapter"]=="docker" else 16000+index
-            if port in ports:raise res.ContractError("Service port collision")
-            ports.add(port)
+            if port in result.values():raise res.ContractError("Service port collision")
+            result[s["id"]]=port
+    return result
+
+def descriptors(services):
+    result=[]
+    assigned=ports(services)
+    run_secret=secrets.token_hex(32)
+    for s in services:
+        if s["adapter"] in KINDS:
+            port=assigned[s["id"]]
             desc={"id":s["id"],"kind":s["adapter"],"port":port,
                   "password":secrets.token_hex(24),"routes":s.get("routes",[])}
             if s["adapter"]=="docker":

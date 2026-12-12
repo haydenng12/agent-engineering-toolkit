@@ -114,3 +114,20 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
                     await br.local_call(replace(route,endpoint=f"http://127.0.0.1:{server.server_port}/{name}"),"hello",time.monotonic()+3)
             with self.assertRaises(res.ContractError):await br.local_call(route,"hello",time.monotonic()-1)
         finally:server.shutdown();server.server_close();thread.join(timeout=5)
+
+    async def test_aggregate_reservation_and_session_binding(self):
+        route=br.Route("echo","http://127.0.0.1:8080/echo",3,1024,5)
+        other=replace(route,name="other")
+        params={"sessionId":"sid","route":"echo","text":"hello"}
+        broker=br.Broker([route,other],20,session_id="sid",max_calls=1,max_bytes=4096)
+        with patch("aet.service_broker.local_call",return_value={"text":"OK"}) as call:
+            with self.assertRaises(res.ContractError):await broker.call({**params,"sessionId":"other"},"other")
+            await broker.call(params,"sid")
+            with self.assertRaises(res.ContractError):await broker.call({**params,"route":"other"},"sid")
+            call.assert_awaited_once()
+        self.assertEqual(broker.reserved_bytes,2048)
+        self.assertEqual(broker.audit,[{"route":"echo","attempt":1,"reserved_bytes":2048,"outcome":"completed"}])
+        self.assertNotIn("hello",str(broker.audit))
+        broker=br.Broker([route],20,max_bytes=2047)
+        with self.assertRaises(res.ContractError):await broker.call(params,"sid")
+        self.assertEqual(broker.reserved_bytes,0)
