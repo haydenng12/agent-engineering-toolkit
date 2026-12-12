@@ -1371,7 +1371,7 @@
             }
           ]
         },
-        "human_release_approval": {
+        "approval_mode": {
           "allOf": [
             {
               "$ref": "#/$defs/knowledge_record"
@@ -1381,7 +1381,11 @@
                 "value": {
                   "anyOf": [
                     {
-                      "const": true
+                      "enum": [
+                        "supervised",
+                        "selective",
+                        "autonomous"
+                      ]
                     },
                     {
                       "type": "null"
@@ -1398,7 +1402,7 @@
         "implementer",
         "reviewer",
         "fresh_session",
-        "human_release_approval"
+        "approval_mode"
       ]
     },
     "knowledge_record": {

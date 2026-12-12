@@ -221,7 +221,7 @@ REVIEW = {"review": ("implementer", "reviewer", "fresh_session"),
           "project": ("requirements",)}
 RELEASE = {"project": ("deployment", "requirements"),
            "verification": ("protected_suite",), "policy": ("signing_identity",),
-           "review": ("human_release_approval",)}
+           "review": ("approval_mode",)}
 
 
 def readiness(bundle, operation):

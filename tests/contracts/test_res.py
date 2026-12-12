@@ -330,3 +330,25 @@ class Contracts(unittest.TestCase):
         expected = fixture.read_text(encoding="utf-8")
         self.assertEqual(res.merge_readme(original,self.incomplete), expected)
         self.assertEqual(res.merge_readme(expected,self.incomplete), expected)
+
+    def test_approval_modes_are_requests_not_authorization(self):
+        for mode in ("supervised", "selective", "autonomous"):
+            with self.subTest(mode=mode):
+                b = copy.deepcopy(self.complete)
+                b["review"]["approval_mode"]["value"] = mode
+                res.validate(b)
+                self.assertFalse(res.readiness(b, "release")["authorized"])
+                self.assertFalse(res.readiness(b, "release")["ready_for_planning"])
+        for invalid in (True, False, "unrestricted", ""):
+            b = copy.deepcopy(self.complete)
+            b["review"]["approval_mode"]["value"] = invalid
+            self.assert_invalid(b)
+        b = copy.deepcopy(self.complete)
+        b["review"]["approval_mode"] = copy.deepcopy(self.incomplete["review"]["approval_mode"])
+        self.assertIn("review.approval_mode: unknown", res.readiness(b, "release")["blockers"])
+        b["review"]["approval_mode"]["value"] = "autonomous"
+        self.assert_invalid(b)
+        b = copy.deepcopy(self.complete)
+        b["review"]["approval_mode"]["value"] = "autonomous"
+        b["review"]["fresh_session"]["value"] = False
+        self.assert_invalid(b)

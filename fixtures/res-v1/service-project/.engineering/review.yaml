@@ -24,9 +24,9 @@
     "source": "Example maintainer declaration",
     "reason": null
   },
-  "human_release_approval": {
+  "approval_mode": {
     "status": "confirmed",
-    "value": true,
+    "value": "selective",
     "source": "Example maintainer declaration",
     "reason": null
   }
