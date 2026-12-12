@@ -19,6 +19,7 @@ CREATE SCHEMA auth AUTHORIZATION supabase_auth_admin;
 ALTER ROLE supabase_auth_admin SET search_path TO auth,public;
 GRANT USAGE ON SCHEMA auth TO anon,authenticated,service_role;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS \$\$ SELECT (nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid \$\$;
+ALTER FUNCTION auth.uid() OWNER TO supabase_auth_admin;
 CREATE TABLE public.notes(id uuid DEFAULT gen_random_uuid() PRIMARY KEY, owner uuid NOT NULL, body text NOT NULL);
 ALTER TABLE public.notes ENABLE ROW LEVEL SECURITY;
 GRANT SELECT,INSERT ON public.notes TO anon,authenticated;
