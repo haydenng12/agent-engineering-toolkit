@@ -77,6 +77,15 @@ def main(argv=None):
     env.add_argument("--mode",choices=["quick","full"],default="full")
     env.add_argument("--approve-digest")
     env.add_argument("--apply",action="store_true")
+    toolchain=sub.add_parser("toolchain",help="Operator-approved toolchain assembly and exact replay")
+    toolchain.add_argument("operation",choices=["plan","build","restore"])
+    toolchain.add_argument("--recipe",type=Path)
+    toolchain.add_argument("--assets",type=Path)
+    toolchain.add_argument("--state",type=Path)
+    toolchain.add_argument("--archive",type=Path)
+    toolchain.add_argument("--lock",type=Path)
+    toolchain.add_argument("--approve-digest")
+    toolchain.add_argument("--apply",action="store_true")
     sub.add_parser("validate")
     recovery=sub.add_parser("recover")
     recovery.add_argument("--apply",action="store_true")
@@ -154,6 +163,20 @@ def main(argv=None):
                 if args.result is None:
                     raise res.ContractError("Explore import requires --result")
                 result=exploration.import_result(root,exploration.load_result(args.result),apply=args.apply)
+        elif args.action=="toolchain":
+            from . import toolchain
+            if args.operation=="plan":
+                if not args.recipe or not args.assets or args.apply:
+                    raise res.ContractError("Toolchain plan requires --recipe and --assets without --apply")
+                result=toolchain.plan(root,args.recipe,args.assets)
+            elif args.operation=="build":
+                if not all((args.recipe,args.assets,args.state,args.archive,args.approve_digest,args.apply)):
+                    raise res.ContractError("Toolchain build requires explicit inputs, archive and digest approval")
+                result=toolchain.build(root,args.state,args.recipe,args.assets,args.archive,args.approve_digest)
+            else:
+                if not all((args.state,args.archive,args.lock,args.apply)):
+                    raise res.ContractError("Toolchain restore requires explicit state, archive, lock and apply")
+                result=toolchain.restore(root,args.state,args.archive,args.lock)
         elif args.action=="environment":
             from . import environment, sandbox_policy
             root=project.root_path(root)

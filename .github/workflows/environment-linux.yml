@@ -32,6 +32,11 @@ jobs:
           echo "AET_ENVIRONMENT_SERVICE_IMAGE=$(docker image inspect aet-env-service --format '{{.Id}}')" >> "$GITHUB_ENV"
           docker image inspect aet-env-fixture --format '{{.Id}}'
           echo "AET_ENVIRONMENT_TEST_IMAGE=$(docker image inspect aet-env-fixture --format '{{.Id}}')" >> "$GITHUB_ENV"
+      - name: Resolve immutable base for locked assembly fixture
+        run: |
+          docker pull python:3.12.10-slim-bookworm
+          echo "AET_TOOLCHAIN_BASE_REF=$(docker image inspect python:3.12.10-slim-bookworm --format '{{index .RepoDigests 0}}')" >> "$GITHUB_ENV"
+          echo "AET_TOOLCHAIN_BASE_ID=$(docker image inspect python:3.12.10-slim-bookworm --format '{{.Id}}')" >> "$GITHUB_ENV"
       - name: Focused environment controller coverage
         run: python -m coverage run --branch --include="aet/environment.py,aet/environment_sidecars.py,aet/environment_compose.py,aet/environment_mock.py,aet/environment_registry.py" -m unittest discover -s tests/onboarding -p test_environment.py -v
       - name: Real environment tests
