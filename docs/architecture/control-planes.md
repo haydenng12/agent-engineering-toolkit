@@ -22,7 +22,7 @@ Deterministic code owns authorization, routing, validation, deadlines and final 
 | Snapshot service | Exact Git tree or clean materialized source | Immutable snapshot ID, digest, dirty-state policy; reject ambiguity |
 | Supervisor | Approved execution plan, sandbox handle, budgets | Observed exit status, timeout/cancel distinction, cleanup outcome; no orphan workload |
 | Runtime/package adapter | Resolved version, lockfile, approved commands | Installation and invocation plan; unsupported versions blocked |
-| Service adapter | Resolved service declaration, isolated network | Provision, health, initialize, reset, diagnostics, teardown; idempotent cleanup |
+| Service adapter | Resolved service declaration, isolated network | Provision, health, initialize, typed connection outputs, reset, diagnostics, teardown; idempotent cleanup |
 | Sandbox adapter | Effective policy, snapshot, scoped credentials | Enforced workload handle or fail closed; never fall back to host |
 | Evidence authority | Trusted observations, policy/snapshot/test identities | Versioned attestation, signed by established provider outside workload |
 | Agent adapter | Task, role, approved context, limits | Fresh session ID, structured result, resource usage or explicit failure |

@@ -152,7 +152,7 @@ class Contracts(unittest.TestCase):
             self.assert_invalid(b,"unknown|cycle")
         services = self.complete["environment"]["services"]["value"]
         extra = copy.deepcopy(services[0])
-        extra.update(id="cache",adapter="redis",depends_on=["postgres"])
+        extra.update(id="cache",adapter="redis",depends_on=["postgres"],bindings=[])
         services.append(extra)
         res.validate(self.complete)
         services[0]["depends_on"] = ["cache"]
@@ -163,6 +163,9 @@ class Contracts(unittest.TestCase):
         service["adapter"] = "external-test"
         self.assert_invalid(self.complete,"External-test")
         service["lifecycle"] = "external-test"
+        with self.assertRaisesRegex(res.ContractError,"configuration"):
+            res.validate(self.complete)
+        service["config"] = "test-services.yaml"
         res.validate(self.complete)
         service["adapter"] = "postgres"
         self.assert_invalid(self.complete,"per-run")
@@ -262,7 +265,7 @@ class Contracts(unittest.TestCase):
     def test_invalid_legacy_input(self):
         for raw in (b'{}',b'null',b'{"version":2,"checks":[]}',b'{"checks":[1]}',
                     b'{"checks":[{}]}',b'{"checks":[],"setup":1}',b'{"checks":[],"checks":[]}',
-                    b'{"checks":[],"x":NaN}', b'x'* (res.MAX_BYTES+1)):
+                    b'{"checks":[],"x":NaN}',b'{"version":true,"checks":[]}',b'{"checks":[{"argv":["test"],"quick":1}]}', b'x'* (res.MAX_BYTES+1)):
             with self.subTest(raw=raw[:30]):
                 with self.assertRaises(res.ContractError):
                     res.migrate_legacy(raw)
@@ -281,3 +284,42 @@ class Contracts(unittest.TestCase):
                 with self.subTest(args=args), patch("sys.argv",["res"]+args), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(res.main(),expected)
             self.assertEqual(sorted(p.name for p in root.iterdir()),["engineering.json"])
+
+    def test_shared_record_strictness(self):
+        for domain in res.DOMAINS:
+            for key in self.incomplete[domain]:
+                if key == "schema_version":
+                    continue
+                b = copy.deepcopy(self.incomplete)
+                b[domain][key]["reason"] = "   "
+                self.assert_invalid(b)
+        self.field("architecture","components")["value"][0]["id"] = "web\n"
+        self.assert_invalid(self.complete)
+
+    def test_service_binding_conflict_and_invalid_name(self):
+        service = self.field("environment","services")["value"][0]
+        service["bindings"].append({"output":"other","environment_variable":"DATABASE_URL"})
+        self.assert_invalid(self.complete,"Duplicate service")
+        service["bindings"][1]["environment_variable"] = "BAD-NAME"
+        self.assert_invalid(self.complete)
+        service["bindings"][1]["environment_variable"] = "OTHER"
+        res.validate(self.complete)
+        service["adapter"] = "compose"
+        self.assert_invalid(self.complete,"configuration")
+        service["config"] = "compose.test.yaml"
+        res.validate(self.complete)
+
+    def test_command_deadline_never_exceeds_policy_cap(self):
+        self.field("verification","checks")["value"][0]["command"]["timeout_seconds"] = 301
+        self.assert_invalid(self.complete,"timeout")
+        self.field("verification","checks")["value"][0]["command"]["timeout_seconds"] = 300
+        self.field("environment","services")["value"][0]["readiness"] = {"argv":["test"],"cwd":".","timeout_seconds":301}
+        self.assert_invalid(self.complete,"timeout")
+
+    def test_control_characters_and_whitespace(self):
+        with self.assertRaises(res.ContractError):
+            res.portable_path("a"+chr(127))
+        with self.assertRaises(res.ContractError):
+            res.portable_path("a\n")
+        self.field("project","identity")["value"]["description"] = "   "
+        self.assert_invalid(self.complete)

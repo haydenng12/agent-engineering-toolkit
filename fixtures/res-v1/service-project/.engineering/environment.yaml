@@ -28,7 +28,13 @@
         "image": "postgres:16",
         "readiness": null,
         "lifecycle": "per-run",
-        "secret_refs": []
+        "secret_refs": [],
+        "bindings": [
+          {
+            "output": "connection-url",
+            "environment_variable": "DATABASE_URL"
+          }
+        ]
       }
     ],
     "source": "Example maintainer declaration",

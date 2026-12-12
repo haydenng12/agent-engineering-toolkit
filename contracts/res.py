@@ -105,6 +105,8 @@ def unique_ids(values, label):
 
 
 def portable_path(path):
+    if any(ord(c) < 32 or ord(c) == 127 for c in path):
+        raise ContractError("Control character in project path")
     if path == ".":
         return
     reserved = {"CON", "PRN", "AUX", "NUL", *("COM"+str(i) for i in range(1,10)),
@@ -171,6 +173,7 @@ def validate(bundle):
         if "quick" in check["profiles"] and check["service_ids"]:
             raise ContractError("Quick checks must not require provisioned services")
     graph = {}
+    bound_variables = set()
     for service in services_list:
         deps = set(service["depends_on"])
         if not deps <= services or not set(service["secret_refs"]) <= secrets:
@@ -179,6 +182,13 @@ def validate(bundle):
             raise ContractError("External-test adapter requires external-test lifecycle")
         if service["adapter"] != "external-test" and service["lifecycle"] != "per-run":
             raise ContractError("Managed services must be per-run")
+        if service["adapter"] in {"compose", "external-test", "custom"} and not service["config"]:
+            raise ContractError("Service adapter requires explicit configuration")
+        for binding in service["bindings"]:
+            variable = binding["environment_variable"]
+            if variable in bound_variables:
+                raise ContractError("Duplicate service environment binding")
+            bound_variables.add(variable)
         graph[service["id"]] = deps
     # Kahn-style elimination; cycles cannot be provisioned.
     while graph:
@@ -187,8 +197,15 @@ def validate(bundle):
             raise ContractError("Service dependency cycle")
         graph = {node: deps - leaves for node, deps in graph.items() if node not in leaves}
     budgets = get(bundle, "policy", "budgets")
-    if budgets and budgets["command_seconds"] > budgets["run_seconds"]:
-        raise ContractError("Command budget exceeds run budget")
+    if budgets:
+        if budgets["command_seconds"] > budgets["run_seconds"]:
+            raise ContractError("Command budget exceeds run budget")
+        commands = [c["command"] for c in checks]
+        for key in ("setup", "migrations", "seed"):
+            commands.extend(get(bundle, "environment", key) or [])
+        commands.extend(s["readiness"] for s in services_list if s["readiness"])
+        if any(c["timeout_seconds"] > budgets["command_seconds"] for c in commands):
+            raise ContractError("Declared command timeout exceeds policy budget")
     return bundle
 
 
@@ -200,7 +217,8 @@ BASE = {
     "policy": ("sandbox", "network", "writable_paths", "protected_paths",
                "environment_allowlist", "budgets", "production_access", "approval_authority"),
 }
-REVIEW = {"review": ("implementer", "reviewer", "fresh_session")}
+REVIEW = {"review": ("implementer", "reviewer", "fresh_session"),
+          "project": ("requirements",)}
 RELEASE = {"project": ("deployment", "requirements"),
            "verification": ("protected_suite",), "policy": ("signing_identity",),
            "review": ("human_release_approval",)}
@@ -302,7 +320,7 @@ def migrate_legacy(raw):
         json.dumps(old, allow_nan=False)
     except (ValueError, TypeError, RecursionError) as exc:
         raise ContractError("Invalid legacy JSON") from exc
-    if not isinstance(old, dict) or old.get("version", 1) != 1 or not isinstance(old.get("checks"), list):
+    if not isinstance(old, dict) or (type(old.get("version", 1)) is not int or old.get("version", 1) != 1) or not isinstance(old.get("checks"), list):
         raise ContractError("Unsupported legacy format")
     bundle = {domain: {"schema_version": 1, **{
         key: {"status": "unknown", "value": None, "source": None,
@@ -314,7 +332,7 @@ def migrate_legacy(raw):
         return {"status": "inferred", "value": value, "source": source,
                 "reason": "Legacy proposal; review before confirming"}
     def command(c):
-        if not isinstance(c, dict) or not isinstance(c.get("argv"), list):
+        if not isinstance(c, dict) or not isinstance(c.get("argv"), list) or type(c.get("quick", False)) is not bool:
             raise ContractError("Invalid legacy command")
         return {"argv": c["argv"], "cwd": c.get("cwd", "."), "timeout_seconds": c.get("timeout", 300)}
     checks = []
