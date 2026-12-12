@@ -105,7 +105,9 @@ def main(argv=None):
                 if record["status"]!="confirmed":
                     raise res.ContractError("Harness role declaration not confirmed")
                 selection=record["value"]
-                profile=registry.select(selection["adapter"],Role(args.role),selection["model"],Mode.MANAGED)
+                if "profile" not in selection:
+                    raise res.ContractError("Legacy adapter declaration; set a logical harness profile explicitly")
+                profile=registry.select(selection["profile"],Role(args.role),selection["model"],Mode.MANAGED)
                 result.update(profile=profile.name,adapter=profile.adapter,model=selection["model"],
                               ready_for_planning=False,blockers=["No live adapter or trusted sandbox"])
         elif args.action in ("init","onboard","discover"):

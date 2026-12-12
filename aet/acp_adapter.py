@@ -8,7 +8,7 @@ import json
 
 from contracts.res import ContractError
 from .harness_contract import (Session, Event, Result, validate_request, validate_result,
-                               require_text, require_int)
+                               require_text, require_int, Capability, Usage, Auth, Mode, VERSION)
 from .harness_payloads import parse_payload
 from .harness import Outcome
 
@@ -21,6 +21,8 @@ def cancelled_permission():
     return {"outcome":{"outcome":"cancelled"}}
 
 def model_option(response):
+    if not isinstance(response,dict):
+        raise ContractError("Invalid ACP response")
     options=response.get("configOptions")
     if not isinstance(options,list) or any(not isinstance(o,dict) for o in options):
         raise ContractError("ACP model configuration unavailable")
@@ -46,11 +48,16 @@ class ACPAdapter:
         self._chunks=[]
         self._bytes=0
         self._state="new"
+    def capabilities(self):
+        # Mapping-level support; actual model/config and external controls must be checked.
+        return Capability((VERSION,),True,True,True,True,False,Usage.UNAVAILABLE,Usage.UNAVAILABLE,(Auth.NONE,))
     def _require(self,session,states):
         if session!=self.session or self._state not in states:
             raise ContractError("ACP session or lifecycle mismatch")
     async def start(self,request):
         validate_request(request)
+        if request.mode is not Mode.MANAGED:
+            raise ContractError("ACP adapter requires managed workspace")
         if self._state!="new":
             raise ContractError("ACP adapter cannot reuse a session")
         self._state="starting"
@@ -58,9 +65,11 @@ class ACPAdapter:
         info=await self.connection.request("initialize",{
             "protocolVersion":1,"clientCapabilities":{},
             "clientInfo":{"name":"aet","version":"0.1.0"}})
-        if type(info.get("protocolVersion")) is not int or info["protocolVersion"]!=1:
+        if not isinstance(info,dict) or type(info.get("protocolVersion")) is not int or info["protocolVersion"]!=1:
             raise ContractError("Unsupported ACP protocol version")
         reply=await self.connection.request("session/new",{"cwd":self.cwd,"mcpServers":[]})
+        if not isinstance(reply,dict):
+            raise ContractError("Invalid ACP session response")
         sid=require_text(reply.get("sessionId"),"ACP session identity")
         self.session=Session(request.request_id,sid)
         option=model_option(reply)
@@ -86,12 +95,15 @@ class ACPAdapter:
         self._state="ready"
         return self.session
     def update(self,params):
-        if self._state not in {"prompting","cancelling"} or self.session is None or params.get("sessionId")!=self.session.provider_session_id:
+        if not isinstance(params,dict) or self._state not in {"prompting","cancelling"} or self.session is None or params.get("sessionId")!=self.session.provider_session_id:
             raise ContractError("Unexpected ACP update")
         update=params.get("update")
         if not isinstance(update,dict):
             raise ContractError("Invalid ACP update")
         kind=require_text(update.get("sessionUpdate"),"ACP update kind",128)
+        if kind=="config_option_update":
+            if model_option(update)["currentValue"]!=self.request.model:
+                raise ContractError("ACP model changed during prompt")
         if len(self._events)>=4096:
             raise ContractError("ACP event budget exceeded")
         # Never expose thought streams, tool arguments, remote URIs or permission text.
@@ -124,7 +136,9 @@ class ACPAdapter:
                            "output_schema":schema()},ensure_ascii=True)
         reply=await self.connection.request("session/prompt",{"sessionId":session.provider_session_id,
                       "prompt":[{"type":"text","text":prompt}]})
-        stop=reply.get("stopReason")
+        if not isinstance(reply,dict) or not isinstance(reply.get("stopReason"),str):
+            raise ContractError("Invalid ACP prompt response")
+        stop=reply["stopReason"]
         outcome={"end_turn":Outcome.COMPLETED,"cancelled":Outcome.CANCELLED,
                  "max_tokens":Outcome.FAILED,"max_turn_requests":Outcome.FAILED,
                  "refusal":Outcome.FAILED}.get(stop)
@@ -132,6 +146,8 @@ class ACPAdapter:
             raise ContractError("Unknown ACP stop reason")
         if self._state=="cancelling" and outcome is not Outcome.CANCELLED:
             raise ContractError("ACP cancellation not confirmed")
+        if self._state not in {"prompting","cancelling"}:
+            raise ContractError("ACP connection closed before prompt completed")
         self._state="finished"
         # usage_update.used is context occupancy, not cumulative billed tokens.
         # ACP has no general hard-budget guarantee. Leave usage unknown.
@@ -142,8 +158,11 @@ class ACPAdapter:
         if self._state=="prompting":
             self._state="cancelling"
             await self.connection.notify("session/cancel",{"sessionId":session.provider_session_id})
-    async def close(self,session):
-        self._require(session,{"ready","prompting","cancelling","finished","starting","closed"})
+    async def close(self,session=None):
+        # A failed start may not have returned a session. Closing transport is not
+        # evidence of process termination; supervisor must confirm separately.
+        if session is not None and session!=self.session:
+            raise ContractError("ACP session identity mismatch during close")
         if self._state!="closed":
-            await self.connection.close()
             self._state="closed"
+            await self.connection.close()

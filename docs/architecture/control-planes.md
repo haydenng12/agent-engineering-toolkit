@@ -46,3 +46,7 @@ passed, failed, blocked, timed_out, cancelled, errored, not_applicable are disti
 ## Harness integration
 
 The [harness adapter contract](harness-contract.md) refines the Agent adapter interface. Reuse mature harnesses for internal agent behavior; externally enforce workspace, permissions, budgets and independent sessions. No provider result can authorize a merge or substitute for trusted verification.
+
+## Harness-first refinement (1B+)
+
+The [AET v2 harness contract](harness-contract.md) is the composition boundary. AET controls workflows, not reasoning loops. ACP is the standard communication adapter, MCP is a separate controlled tool interface. The trusted supervisor provides the connection/workspace; no adapter self-certifies isolation, authorization or budget enforcement. External IDE-launched sessions cannot be retrospectively certified as managed.

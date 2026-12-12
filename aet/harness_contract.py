@@ -99,6 +99,8 @@ class Negotiation:
     authorized: bool = False
 
 def validate_request(req):
+    if not isinstance(req,Request) or not isinstance(req.context,Context) or not isinstance(req.budget,Budget):
+        raise ContractError("Invalid request, context or budget")
     for name in ("request_id","run_id","profile","model","workspace"):
         require_text(getattr(req,name),name)
     if not isinstance(req.role,Role) or not isinstance(req.mode,Mode):
@@ -163,7 +165,7 @@ def negotiate(req, cap, controls, auth):
     warnings=[]
     if VERSION not in cap.versions:
         blockers.append("unsupported AET contract version")
-    if auth not in cap.auth:
+    if not isinstance(auth,Auth) or auth not in cap.auth:
         blockers.append("unsupported authentication method")
     if req.mode is Mode.EXTERNAL:
         blockers.append("external sessions cannot be managed or certified as sandboxed")
@@ -216,10 +218,11 @@ class Result:
 @runtime_checkable
 class Adapter(Protocol):
     """Async contract; supervisor owns connection and process lifetime."""
+    def capabilities(self) -> Capability: ...
     async def start(self, request: Request) -> Session: ...
     async def prompt(self, session: Session) -> Result: ...
     async def cancel(self, session: Session) -> None: ...
-    async def close(self, session: Session) -> None: ...
+    async def close(self, session: Session | None = None) -> None: ...
     def events(self, session: Session, *, after: int, limit: int) -> tuple[Event,...]: ...
 
 def validate_result(req, session, result):
