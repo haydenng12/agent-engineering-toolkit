@@ -69,7 +69,7 @@ def load_profiles(path, project_root):
     path=Path(path)
     root=Path(project_root).resolve()
     absolute=path.absolute()
-    if any(p.is_symlink() for p in (absolute,*absolute.parents)):
+    if any(p.is_symlink() or (hasattr(p,"is_junction") and p.is_junction()) for p in (absolute,*absolute.parents)):
         raise ContractError("Symlinked profile path")
     resolved=path.resolve(strict=True)
     if resolved.is_relative_to(root) or not resolved.is_file():
@@ -90,7 +90,7 @@ class Registry:
         profile=self._profiles.get(name)
         if profile is None:
             raise ContractError("Unknown harness profile")
-        if role not in profile.roles or model not in profile.models or mode is not profile.mode:
+        if not isinstance(role,Role) or role not in profile.roles or model not in profile.models or mode is not profile.mode:
             raise ContractError("Profile does not permit requested role, model or mode")
         return profile
 

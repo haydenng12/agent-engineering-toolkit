@@ -48,6 +48,7 @@ class ACPAdapter:
         self._chunks=[]
         self._bytes=0
         self._state="new"
+        self._faulted=False
     def capabilities(self):
         # Mapping-level support; actual model/config and external controls must be checked.
         return Capability((VERSION,),True,True,True,True,False,Usage.UNAVAILABLE,Usage.UNAVAILABLE,(Auth.NONE,))
@@ -65,9 +66,13 @@ class ACPAdapter:
         info=await self.connection.request("initialize",{
             "protocolVersion":1,"clientCapabilities":{},
             "clientInfo":{"name":"aet","version":"0.1.0"}})
+        if self._state!="starting":
+            raise ContractError("ACP connection closed during initialization")
         if not isinstance(info,dict) or type(info.get("protocolVersion")) is not int or info["protocolVersion"]!=1:
             raise ContractError("Unsupported ACP protocol version")
         reply=await self.connection.request("session/new",{"cwd":self.cwd,"mcpServers":[]})
+        if self._state!="starting":
+            raise ContractError("ACP connection closed during session creation")
         if not isinstance(reply,dict):
             raise ContractError("Invalid ACP session response")
         sid=require_text(reply.get("sessionId"),"ACP session identity")
@@ -92,9 +97,18 @@ class ACPAdapter:
                        {"sessionId":sid,"configId":option["id"],"value":request.model})
             if model_option(changed)["currentValue"]!=request.model:
                 raise ContractError("ACP model selection not confirmed")
+        if self._state!="starting":
+            raise ContractError("ACP connection closed during configuration")
         self._state="ready"
         return self.session
     def update(self,params):
+        try:
+            self._accept_update(params)
+        except (ContractError,UnicodeError):
+            # SDK callback failures must never be swallowed into a passing result.
+            self._faulted=True
+            raise
+    def _accept_update(self,params):
         if not isinstance(params,dict) or self._state not in {"prompting","cancelling"} or self.session is None or params.get("sessionId")!=self.session.provider_session_id:
             raise ContractError("Unexpected ACP update")
         update=params.get("update")
@@ -144,6 +158,8 @@ class ACPAdapter:
                  "refusal":Outcome.FAILED}.get(stop)
         if outcome is None:
             raise ContractError("Unknown ACP stop reason")
+        if self._faulted:
+            raise ContractError("ACP session received invalid updates")
         if self._state=="cancelling" and outcome is not Outcome.CANCELLED:
             raise ContractError("ACP cancellation not confirmed")
         if self._state not in {"prompting","cancelling"}:
@@ -163,6 +179,13 @@ class ACPAdapter:
         # evidence of process termination; supervisor must confirm separately.
         if session is not None and session!=self.session:
             raise ContractError("ACP session identity mismatch during close")
+        if self._state=="closing":
+            raise ContractError("ACP connection is already closing")
         if self._state!="closed":
+            self._state="closing"
+            try:
+                await self.connection.close()
+            except BaseException:
+                self._state="close_failed"
+                raise
             self._state="closed"
-            await self.connection.close()

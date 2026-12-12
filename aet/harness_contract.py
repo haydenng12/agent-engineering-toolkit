@@ -226,6 +226,12 @@ class Adapter(Protocol):
     def events(self, session: Session, *, after: int, limit: int) -> tuple[Event,...]: ...
 
 def validate_result(req, session, result):
+    validate_request(req)
+    if not isinstance(session,Session) or session.request_id!=req.request_id:
+        raise ContractError("Session identity mismatch")
+    require_text(session.provider_session_id,"session identity")
+    if not isinstance(result,Result):
+        raise ContractError("Invalid result")
     if (result.request_id,result.session_id,result.snapshot)!=(req.request_id,session.provider_session_id,req.snapshot):
         raise ContractError("Result identity mismatch")
     if not isinstance(result.outcome,Outcome):

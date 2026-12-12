@@ -343,7 +343,8 @@ class ACPTests(unittest.IsolatedAsyncioTestCase):
                 a.update(update)
         await a.cancel(s);await a.cancel(s)
         c.wait.set()
-        self.assertEqual((await task).outcome,Outcome.CANCELLED)
+        with self.assertRaisesRegex(ContractError,"invalid updates"):
+            await task
         self.assertEqual(sum(method=="session/cancel" for method,_ in c.calls),1)
         await a.close(s)
         a,c=self.adapter()
@@ -363,4 +364,101 @@ class ACPTests(unittest.IsolatedAsyncioTestCase):
             a.update({"sessionId":"sid","update":{"sessionUpdate":"usage_update"}})
         with self.assertRaises(ContractError):
             a.update({"sessionId":"sid","update":{"sessionUpdate":"usage_update"}})
-        c.wait.set();await task;await a.close(s)
+        c.wait.set()
+        with self.assertRaisesRegex(ContractError,"invalid updates"):
+            await task
+        await a.close(s)
+
+    async def test_clean_cancellation(self):
+        a,c=self.adapter(stop="cancelled")
+        s=await a.start(request())
+        c.entered=asyncio.Event();c.wait=asyncio.Event()
+        task=asyncio.create_task(a.prompt(s));await c.entered.wait()
+        await a.cancel(s);await a.cancel(s);c.wait.set()
+        self.assertEqual((await task).outcome,Outcome.CANCELLED)
+        await a.close(s)
+
+    async def test_close_failure_can_retry(self):
+        a,c=self.adapter()
+        s=await a.start(request())
+        original=c.close
+        async def fail():
+            raise OSError("fixture")
+        c.close=fail
+        with self.assertRaises(OSError):
+            await a.close(s)
+        c.close=original
+        await a.close(s)
+        self.assertTrue(c.closed)
+
+class AdditionalContractTests(unittest.TestCase):
+    def test_path_and_session_validation(self):
+        r=request()
+        for paths in (["../escape"],["."],["A.py","a.py"],["C:/host/file"]):
+            with self.assertRaises(ContractError):
+                p.validate_payload(r,{**PAYLOAD,"changed_paths":paths})
+        with self.assertRaises(ContractError):
+            p.validate_payload(r,{**PAYLOAD,"summary":"x"*1048577})
+        with self.assertRaises(ContractError):
+            p.validate_payload(r,{"invalid":object()})
+        result=h.Result(r.request_id,"sid",DIGEST,Outcome.COMPLETED,PAYLOAD)
+        with self.assertRaises(ContractError):
+            h.validate_result(r,h.Session("wrong","sid"),result)
+        with self.assertRaises(ContractError):
+            h.validate_result(r,h.Session(r.request_id,""),result)
+        with self.assertRaises(ContractError):
+            h.validate_result(r,h.Session(r.request_id,"sid"),None)
+        with self.assertRaises(ContractError):
+            life.Ledger(":memory:")
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger=life.Ledger(Path(tmp)/"ledger.sqlite")
+            ledger.create(r);ledger.transition(r.request_id,"created","starting")
+            ledger.transition(r.request_id,"starting","running","sid")
+            ledger.transition(r.request_id,"running","timed_out")
+            ledger.transition(r.request_id,"timed_out","closed")
+            self.assertEqual(ledger.get(r.request_id)["outcome"],"timed_out")
+
+class ConformanceFixture:
+    def __init__(self, reuse=False, fault=None):
+        self.reuse=reuse;self.fault=fault;self.closed=False
+    def capabilities(self):
+        return capability()
+    async def start(self,r):
+        self.req=r
+        return h.Session("wrong" if self.fault=="session" else r.request_id,"reused" if self.reuse else r.request_id)
+    async def prompt(self,s):
+        payload=REVIEW if self.req.role is Role.REVIEWER else PAYLOAD
+        if self.fault=="failed":
+            return h.Result(self.req.request_id,s.provider_session_id,self.req.snapshot,Outcome.FAILED,None)
+        return h.Result(self.req.request_id,s.provider_session_id,self.req.snapshot,Outcome.COMPLETED,payload)
+    def events(self,s,*,after,limit):
+        if self.fault=="batch":
+            return []
+        if self.fault=="event":
+            return (h.Event("bad",1,"test",""),)
+        if self.fault=="infinite":
+            return (h.Event(s.provider_session_id,after+1,"test",""),)
+        return (h.Event(s.provider_session_id,1,"test",""),) if after==0 else ()
+    async def cancel(self,s):
+        pass
+    async def close(self,s=None):
+        self.closed=True
+
+class ReusableConformanceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reusable_suite(self):
+        from aet.harness_conformance import exercise_completed,exercise_independence
+        r=request();review=request(request_id="review",role=Role.REVIEWER)
+        result=await exercise_independence(ConformanceFixture,r,review)
+        self.assertFalse(result["certified"])
+        self.assertNotEqual(result["implementation"],result["review"])
+        with self.assertRaises(ContractError):
+            await exercise_independence(lambda: ConformanceFixture(reuse=True),r,review)
+        with self.assertRaises(ContractError):
+            await exercise_independence(ConformanceFixture,r,r)
+        with self.assertRaises(ContractError):
+            await exercise_completed(lambda: object(),r)
+        for fault in ("session","failed","batch","event","infinite"):
+            fixture=ConformanceFixture(fault=fault)
+            with self.assertRaises(ContractError):
+                await exercise_completed(lambda: fixture,r)
+            self.assertTrue(fixture.closed)

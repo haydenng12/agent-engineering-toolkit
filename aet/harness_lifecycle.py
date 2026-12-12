@@ -7,11 +7,12 @@ from .harness_contract import require_text, validate_request
 TRANSITIONS={
     "created":{"starting","blocked"},
     "starting":{"running","failed","interrupted"},
-    "running":{"cancelling","completed","failed","interrupted"},
-    "cancelling":{"cancelled","failed","interrupted"},
+    "running":{"cancelling","completed","failed","timed_out","interrupted"},
+    "cancelling":{"cancelled","failed","timed_out","interrupted"},
     "completed":{"closed"},
     "failed":{"closed"},
     "cancelled":{"closed"},
+    "timed_out":{"closed"},
     "blocked":{"closed"},
     "interrupted":{"closed"},
     "closed":set(),
@@ -21,6 +22,8 @@ class Ledger:
     """Controller-owned DB, outside candidate workspace. Single supervisor owns runs."""
     def __init__(self,path):
         self.path=str(path)
+        if self.path==":memory:" or not self.path.strip():
+            raise ContractError("Ledger requires a persistent controller-owned path")
         with closing(self.connect()) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS sessions(
                 request_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, role TEXT NOT NULL,
@@ -50,7 +53,7 @@ class Ledger:
             require_text(session_id,"provider session identity")
         elif session_id is not None:
             raise ContractError("Session identity only bound at start")
-        outcome=target if target in {"completed","failed","cancelled","blocked","interrupted"} else None
+        outcome=target if target in {"completed","failed","cancelled","timed_out","blocked","interrupted"} else None
         try:
             with closing(self.connect()) as db, db:
                 cur=db.execute("""UPDATE sessions SET state=?,session_id=COALESCE(?,session_id),
