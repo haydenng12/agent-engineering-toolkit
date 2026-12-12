@@ -200,6 +200,8 @@ def load(root):
     from . import transactions
     if transactions.pending(root):
         raise ContractError("Pending transaction; run aet recover")
+    from . import icm
+    if icm.active(root):return icm.load(root)
     for d in res.DOMAINS:
         path_at(root, f"{BASE}/{d}.yaml")
     return res.load_bundle(root)
@@ -245,11 +247,31 @@ def readme_bytes(root):
     return read_bytes(root, "README.md") if path.exists() else None
 
 
-def merged_readme(old, bundle):
+def merged_readme(old, bundle, layout="res"):
+    if layout=="icm":
+        from . import icm
+        return icm.readme(old,bundle)
     return res.merge_readme((old or b"").decode("utf-8"), bundle).encode("utf-8")
 
 
-def initialize(root, proposal, *, apply=False):
+def layout(root):
+    from . import icm
+    return "icm" if icm.active(root) else "res"
+
+
+def domain_edit(root,domain,value):
+    from . import icm
+    if layout(root)=="icm":
+        name=icm.DOMAINS[domain]
+        raw=read_bytes(root,name)
+        return name,(raw,icm.replace(raw,value))
+    name=f"{BASE}/{domain}.yaml"
+    return name,(read_bytes(root,name,res.MAX_BYTES),json_bytes(value))
+
+
+def initialize(root, proposal, *, apply=False, layout="res"):
+    from . import icm
+    if layout not in ("res","icm"):raise ContractError("Unsupported workspace layout")
     root = root_path(root)
     bundle = proposal["bundle"]
     res.validate(bundle)
@@ -260,8 +282,9 @@ def initialize(root, proposal, *, apply=False):
     if dest.exists():
         raise ContractError("Engineering directory already exists; use validate/docs sync")
     old = readme_bytes(root)
-    new = merged_readme(old, bundle)
-    output = {"created": [f"{BASE}/{d}.yaml" for d in res.DOMAINS] +
+    new = merged_readme(old, bundle,layout)
+    declarations=icm.entries(bundle) if layout=="icm" else {f"{BASE}/{d}.yaml":json_bytes(bundle[d]) for d in res.DOMAINS}
+    output = {"created": list(declarations) +
               [f"{BASE}/discovery.json"], "readme_changed": new != old, "applied": False}
     if not apply:
         return output
@@ -270,7 +293,7 @@ def initialize(root, proposal, *, apply=False):
             raise ContractError("Repository changed or recovery pending")
         if proposal["locations"] and discover(root, proposal["locations"])["sources"] != proposal["sources"]:
             raise ContractError("Discovery sources changed since planning")
-        entries={f"{BASE}/{d}.yaml":(None,json_bytes(bundle[d])) for d in res.DOMAINS}
+        entries={name:(None,data) for name,data in declarations.items()}
         baseline={k:proposal[k] for k in ("sources","locations")}
         entries[f"{BASE}/discovery.json"]=(None,json_bytes(baseline))
         entries["README.md"]=(old,new)
@@ -283,7 +306,7 @@ def sync_docs(root, *, apply=False):
     root = root_path(root)
     bundle = load(root)
     old = readme_bytes(root)
-    new = merged_readme(old, bundle)
+    new = merged_readme(old, bundle,layout(root))
     changed = new != old
     if changed and apply:
         with edit_lock(root):
@@ -370,9 +393,9 @@ def set_field(root, domain, field, value, status, source, reason, *, apply=False
     original=json_bytes(bundle)
     if domain not in res.DOMAINS or field not in bundle[domain] or field=="schema_version":
         raise ContractError("Unknown domain field")
-    old=read_bytes(root,f"{BASE}/{domain}.yaml",res.MAX_BYTES)
     bundle[domain][field]={"status":status,"value":value,"source":source,"reason":reason}
     res.validate(bundle)
+    name,entry=domain_edit(root,domain,bundle[domain])
     if apply:
         with edit_lock(root):
             # Validate the entire current bundle again; compare target bytes.
@@ -380,6 +403,6 @@ def set_field(root, domain, field, value, status, source, reason, *, apply=False
             if json_bytes(current)!=original:
                 raise ContractError("Another manifest changed since planning")
             from . import transactions
-            transactions.commit_locked(root,{f"{BASE}/{domain}.yaml":(old,json_bytes(bundle[domain]))})
+            transactions.commit_locked(root,{name:entry})
     return {"domain":domain,"field":field,"status":status,"applied":apply,
             "readme_sync_required":True,"authorized":False}

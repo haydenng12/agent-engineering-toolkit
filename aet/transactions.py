@@ -4,11 +4,11 @@ import json
 import os
 
 from contracts import res
-from . import project
+from . import project, icm
 
 JOURNAL = ".aet-transaction.json"
 ALLOWED = {"README.md", ".engineering/discovery.json", *
-           (f".engineering/{d}.yaml" for d in res.DOMAINS)}
+           (f".engineering/{d}.yaml" for d in res.DOMAINS),*icm.PATHS}
 LIMIT = 16 * 1024 * 1024
 
 
@@ -54,7 +54,7 @@ def parse(root):
             if not isinstance(pair,list) or len(pair)!=2:
                 raise ValueError("bad file record")
             before, after = map(decode,pair)
-            if after is None or len(after)>project.MAX_READ or (before is not None and len(before)>project.MAX_READ):
+            if (after is None and (before is None or name not in icm.LEGACY.values())) or (after is not None and len(after)>project.MAX_READ) or (before is not None and len(before)>project.MAX_READ):
                 raise ValueError("bad file size")
             entries[name]=(before,after)
         if record["created_directory"] and any(before is not None for name,(before,_) in entries.items() if name.startswith(".engineering/")):
@@ -113,7 +113,7 @@ def commit_locked(root, entries, *, create_directory=False):
         raise res.ContractError("Invalid transaction paths")
     for name,(old,new) in entries.items():
         limit=res.MAX_BYTES if name.endswith(".yaml") else project.MAX_READ
-        if current(root,name)!=old or new is None or len(new)>limit:
+        if current(root,name)!=old or (new is None and (old is None or name not in icm.LEGACY.values())) or (new is not None and len(new)>limit):
             raise res.ContractError("Transaction precondition failed")
     journal={"version":1,"created_directory":create_directory,
              "files":{name:[encode(old),encode(new)] for name,(old,new) in entries.items()}}
@@ -127,8 +127,12 @@ def commit_locked(root, entries, *, create_directory=False):
             (root/".engineering").mkdir()
             fsync_dir(root)
         for name,(old,new) in entries.items():
-            project.atomic_write(project.path_at(root,name),new,old)
-            fsync_dir(project.path_at(root,name).parent)
+            path=project.path_at(root,name)
+            if new is None:
+                if current(root,name)!=old:raise res.ContractError("Migration deletion precondition failed")
+                path.unlink()
+            else:project.atomic_write(path,new,old)
+            fsync_dir(path.parent)
     except Exception:
         recover_locked(root,apply=True)
         raise

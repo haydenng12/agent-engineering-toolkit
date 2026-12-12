@@ -35,9 +35,9 @@ def apply_answers(root, answers, *, apply=False, precondition=None):
     entries={}
     for d in res.DOMAINS:
         if original[d]!=bundle[d]:
-            name=f".engineering/{d}.yaml"
-            entries[name]=(project.read_bytes(root,name,res.MAX_BYTES),project.json_bytes(bundle[d]))
-    new=project.merged_readme(old,bundle)
+            name,entry=project.domain_edit(root,d,bundle[d])
+            entries[name]=entry
+    new=project.merged_readme(old,bundle,project.layout(root))
     if new!=old:
         entries["README.md"]=(old,new)
     if apply and entries:

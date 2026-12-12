@@ -53,6 +53,19 @@ def main(argv=None):
         p.add_argument("--location",action="append",default=None,help="Explicit repository-relative config directory")
         if name!="discover":
             p.add_argument("--apply",action="store_true")
+            p.add_argument("--layout",choices=["icm","res"],default="icm",help="ICM primary; legacy RES compatibility")
+    icm=sub.add_parser("icm",help="Migrate engineering knowledge to ICM")
+    icm.add_argument("operation",choices=["migrate"])
+    icm.add_argument("--apply",action="store_true")
+    icm.add_argument("--approve-digest")
+    context=sub.add_parser("context",help="Plan or prepare a scoped ICM task workspace")
+    context.add_argument("operation",choices=["plan","prepare"])
+    context.add_argument("--role",choices=["explorer","implementer","reviewer"],required=True)
+    context.add_argument("--task",type=Path,required=True,help="Operator-owned task JSON outside the project")
+    context.add_argument("--reference",action="append",default=[])
+    context.add_argument("--max-bytes",type=int,default=32768)
+    context.add_argument("--output",type=Path)
+    context.add_argument("--approve-digest")
     exploration=sub.add_parser("explore",help="Optional agent-led onboarding handoff")
     exploration.add_argument("operation",choices=["plan","import"])
     exploration.add_argument("--result",type=Path)
@@ -151,8 +164,19 @@ def main(argv=None):
             else:
                 proposal=project.discover(root,args.location or ["."])
             result=proposal if args.action=="discover" else {
-                **project.initialize(root,proposal,apply=args.apply),
+                **project.initialize(root,proposal,apply=args.apply,layout=args.layout),
                 "hints":proposal["hints"],"authorized":False}
+        elif args.action=="icm":
+            from . import icm
+            result=icm.migration(root,apply=args.apply,approved_digest=args.approve_digest)
+        elif args.action=="context":
+            from . import context_workspace
+            if args.operation=="plan":
+                result=context_workspace.plan(root,args.role,args.task,args.reference,args.max_bytes)
+            else:
+                if args.output is None or not args.approve_digest:
+                    raise res.ContractError("Context preparation requires output and exact preview digest")
+                result=context_workspace.prepare(root,args.role,args.task,args.reference,args.max_bytes,args.output,args.approve_digest)
         elif args.action=="explore":
             from . import exploration
             if args.operation=="plan":

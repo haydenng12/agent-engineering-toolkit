@@ -15,7 +15,7 @@ CODE=("environment.py","environment_contract.py","environment_backend.py",
       "environment_worker.py","environment_service_worker.py","environment_mock_worker.py",
       "environment_sidecars.py","environment_registry.py","environment_compose.py","environment_mock.py",
       "sandbox.py","sandbox_policy.py","sandbox_watchdog.py","sandbox_host.py","service_broker.py","adapters.py",
-      "compatibility.json","project.py","transactions.py")
+      "compatibility.json","project.py","transactions.py","icm.py")
 
 def digest(value):
     return "sha256:"+project.digest(project.json_bytes(value))

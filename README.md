@@ -1,9 +1,9 @@
 # agent-engineering-toolkit
  Reusable engineering infrastructure for reliable AI-assisted software development.
 
-## Repository Engineering Standard (Phase 1A)
+## ICM-first engineering context (Phase 1D+)
 
-Read the [specification and reference implementation guide](docs/specifications/README.md), [threat model](docs/security/threat-model.md), and [release gates](docs/specifications/release-gates.md). Phase 1A defines and validates contracts; it is not an agent sandbox or execution system.
+ICM is the primary project knowledge layout for new CLI onboarding. Typed execution declarations retain the existing validators; existing RES projects may migrate explicitly. See [ICM integration](docs/specifications/icm.md). Read the [specification and reference implementation guide](docs/specifications/README.md), [threat model](docs/security/threat-model.md), and [release gates](docs/specifications/release-gates.md). Phase 1A defines and validates contracts; it is not an agent sandbox or execution system.
 
 ## Phase 1B CLI
 
