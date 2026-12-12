@@ -12,7 +12,8 @@ from aet.harness import Role
 class RunscQualification(Fixture):
     def setUp(self):
         super().setUp()
-        self.grant=dataclasses.replace(self.grant,runtime="runsc")
+        self.grant=dataclasses.replace(self.grant,runtime="runsc",memory_mib=512,pids=128)
+        self.data.update(memory_mib=512,pids=128)
         self.data["runtime"]="runsc"
 
     def test_runtime_identity_and_isolation(self):

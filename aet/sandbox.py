@@ -465,6 +465,8 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                     observation=backend.inspect(name,timeout=min(10,remaining()))["State"]
                     if observation.get("Running") is not False:
                         raise res.ContractError("Container did not terminate")
+                    if observation.get("Error"):
+                        record["startup_error"]=True
                     code=observation["ExitCode"]
                     if type(code) is not int:
                         raise res.ContractError("Invalid exit status")
