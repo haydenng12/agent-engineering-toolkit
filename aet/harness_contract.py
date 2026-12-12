@@ -51,6 +51,7 @@ class Capability:
     cost_usage: Usage
     auth: tuple[Auth,...]
     context_package: bool = False
+    progressive_context: bool = False
 
 @dataclass(frozen=True)
 class Controls:
@@ -91,6 +92,7 @@ class Request:
     context: Context
     budget: Budget
     context_sha256: str | None = None
+    context_delivery: str = "eager"
 
 @dataclass(frozen=True)
 class Negotiation:
@@ -110,6 +112,8 @@ def validate_request(req):
     require_digest(req.snapshot)
     require_digest(req.policy)
     if req.context_sha256 is not None:require_digest(req.context_sha256)
+    if req.context_delivery not in ("eager","progressive") or (req.context_delivery=="progressive" and req.context_sha256 is None):
+        raise ContractError("Invalid context delivery")
     require_text(req.context.task,"task",65536)
     if not isinstance(req.context.criteria,tuple) or not 1<=len(req.context.criteria)<=100:
         raise ContractError("One to 100 acceptance criteria required")
@@ -157,7 +161,7 @@ def negotiate(req, cap, controls, auth):
         raise ContractError("Invalid protocol versions")
     if not isinstance(cap.auth,tuple) or any(not isinstance(a,Auth) for a in cap.auth):
         raise ContractError("Invalid authentication capabilities")
-    for flag in (cap.fresh_sessions,cap.cancellation,cap.structured_output,cap.model_selection,cap.resume,cap.context_package,
+    for flag in (cap.fresh_sessions,cap.cancellation,cap.structured_output,cap.model_selection,cap.resume,cap.context_package,cap.progressive_context,
                  controls.isolation,controls.readonly,controls.token_cap,controls.cost_cap,controls.deadline):
         if type(flag) is not bool:
             raise ContractError("Invalid capability flag")
@@ -172,6 +176,8 @@ def negotiate(req, cap, controls, auth):
         blockers.append("unsupported authentication method")
     if req.context_sha256 is not None and not cap.context_package:
         blockers.append("verified context package delivery unavailable")
+    if req.context_delivery=="progressive" and not cap.progressive_context:
+        blockers.append("progressive context unavailable")
     if req.mode is Mode.EXTERNAL:
         blockers.append("external sessions cannot be managed or certified as sandboxed")
     for supported, reason in (

@@ -48,6 +48,9 @@ def stage_contract(data,stage,inputs,process,output,check):
     headings=[line for line in template.splitlines() if line.startswith("## ")]
     if headings!=["## Inputs","## Process","## Outputs","## Check"]:
         raise ContractError("Upstream stage template structure changed")
+    # Only generated routing and inputs are analyzed by upstream; operator
+    # guidance may describe literal paths that are not inputs.
+    process=[line.replace("[","&#91;").replace("]","&#93;").replace(chr(96),"&#96;") for line in process]
     return ("\n".join(["# "+stage,"","One job: "+process[0],"",headings[0],*inputs,
             "","Do NOT load other stages or prior runs.","",headings[1],
             *[str(i)+". "+line for i,line in enumerate(process,1)],"",headings[2],

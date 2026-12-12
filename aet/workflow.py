@@ -56,13 +56,13 @@ def load(root,template=None,path=None):
     else:raise res.ContractError("Unknown workflow template")
     return validate(res.parse_yaml(raw))
 
-def select(bundle,workflow,stage_id,role,changed):
+def select(bundle,workflow,stage_id,role,changed,analysis=None):
     from .context_map import impact
     stages={s["id"]:s for s in workflow["stages"]}
     stage=stages.get(stage_id)
     if stage is None or stage["role"]!=role or role=="verifier":
         raise res.ContractError("Stage does not match agent role")
-    report=impact(bundle,changed) if changed else None
+    report=impact(bundle,changed,analysis=analysis) if changed else None
     components=set(report["direct"]+report["potential_dependents"]) if report else set()
     known={c["id"] for c in bundle["architecture"]["components"]["value"] or []}
     result=[]
