@@ -80,11 +80,13 @@ class ContractTests(unittest.TestCase):
         desc={"port":18000,"password":"test","run_secret":"secret","profile":p}
         daemon=Mock();watchdog=Mock();watchdog.proc.poll.return_value=None
         daemon.inspect.return_value={"State":{"Running":True}}
-        daemon.call.side_effect=[subprocess.TimeoutExpired("probe",1),Mock(returncode=1),Mock(returncode=0)]
+        daemon.probe.side_effect=[False,True]
         with patch("aet.environment_sidecars.time.sleep"):
             side.functional_ready(daemon,"fixture",desc,lambda:20,watchdog)
-        self.assertEqual(daemon.call.call_count,3)
-        self.assertEqual(daemon.call.call_args.args[0],["exec","--user","65532:65532","fixture","/bin/probe","test"])
+        self.assertEqual(daemon.probe.call_count,2)
+        self.assertEqual(daemon.probe.call_args.args,("fixture",["/bin/probe","test"]))
+        daemon.probe.side_effect=subprocess.TimeoutExpired("probe",1)
+        with self.assertRaises(subprocess.TimeoutExpired):side.functional_ready(daemon,"fixture",desc,lambda:20,watchdog)
         watchdog.proc.poll.return_value=1
         with self.assertRaises(res.ContractError):side.functional_ready(daemon,"fixture",desc,lambda:20,watchdog)
         watchdog.proc.poll.return_value=None

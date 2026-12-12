@@ -133,6 +133,11 @@ class Docker:
             raise res.ContractError("Image mismatch or implicit writable volumes")
         # Trusted image supply chain remains separate; no inherited image healthcheck.
         return {"runtime":grant.runtime,"image":grant.image,"server":info.get("ServerVersion"),"cgroup":"2"}
+    def probe(self,name,argv,timeout):
+        # Fixed operator probe inside the existing nonroot sandbox; discard raw output.
+        return subprocess.run(self.base+["exec","--user",f"{UID}:{UID}",name,*command(argv)],
+                              env=self.env,cwd=self.config,stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=timeout,check=False).returncode==0
     def start(self,name,interactive=False):
         args=["start","--attach"]+(["--interactive"] if interactive else [])+[name]
         return subprocess.Popen(self.base+args,env=self.env,cwd=self.config,
@@ -470,6 +475,8 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                 watchdog.ready(min(5,remaining()))
                 create_uncertain=True
                 work_grant,network,descriptors=start_services(backend,name,grant,sidecars,remaining,watchdog,diagnostic_sink,service_processes)
+                record["observed_services"]=[{"id":d["id"],"image":d["observed_image"],"runtime":d["observed_runtime"],"readiness":d["readiness_level"]} for d in descriptors]
+                save(journal,record)
                 argv=command(argv_factory(descriptors))
                 if watchdog.proc.poll() is not None:
                     raise res.ContractError("Service watchdog stopped before workload creation")

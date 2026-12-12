@@ -51,6 +51,21 @@ def plan(root,grant,mode,topology="local",registry=None,*,backend=None):
     if mode not in ("quick","full"):raise res.ContractError("Unknown environment mode")
     bundle=project.load(root)
     grant=sp.effective(sp.validate_grant(grant),bundle,Role.IMPLEMENTER)
+    # No content leaves controller except the selected files via sandbox snapshot.
+    source=[]
+    captured={}
+    total=0
+    for path in sorted(grant.files):
+        info=project.path_at(root,path).stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
+            raise res.ContractError("Source must be a regular non-hardlinked file")
+        raw=project.read_bytes(root,path,sp.MAX_FILE)
+        captured[path]=raw
+        total+=len(raw)
+        if total>min(sp.MAX_SOURCE,grant.disk_mib*sp.MIB):
+            raise res.ContractError("Environment source exceeds approved snapshot budget")
+        source.append({"path":path,"sha256":project.digest(raw),"size":len(raw),
+                       "mode":0o555 if info.st_mode&0o111 else 0o444})
     env={k:confirmed(bundle,"environment",k) for k in
          ("runtimes","services","setup","migrations","seed","secrets")}
     checks=[c for c in confirmed(bundle,"verification","checks") if mode in c["profiles"]]
@@ -70,7 +85,7 @@ def plan(root,grant,mode,topology="local",registry=None,*,backend=None):
             if topology!="sidecars" or s["config"] not in grant.files or s["image"] is not None or s["bindings"] or s["secret_refs"] or s["readiness"] is not None or s["lifecycle"]!="per-run":
                 raise res.ContractError("Unsupported Compose group declaration")
             from .environment_compose import expand
-            children=expand(project.read_bytes(root,s["config"],65536),s["id"],grant.image,registry)
+            children=expand(captured[s["config"]],s["id"],grant.image,registry)
             if s["adapter"]=="supabase":
                 required={s["id"]+"-"+name for name in ("db","auth","rest","gateway")}
                 if not required<={c["id"] for c in children} or any(c["adapter"]!="docker" for c in children):
@@ -114,7 +129,7 @@ def plan(root,grant,mode,topology="local",registry=None,*,backend=None):
             raise res.ContractError("Lockfile not in approved snapshot")
         if p["manager"]!="pip" and not any(path.startswith(w+"/") for w in grant.writable):
             raise res.ContractError("Installer requires approved writable package directory")
-        p["lockfile_sha256"]=project.digest(project.read_bytes(root,path,sp.MAX_FILE))
+        p["lockfile_sha256"]=project.digest(captured[path])
         runtimes.append(p)
     def cmd(c):
         res.portable_path(c["cwd"])
@@ -132,29 +147,13 @@ def plan(root,grant,mode,topology="local",registry=None,*,backend=None):
     for c in checks:steps.append({"stage":"check","id":c["id"],"command":cmd(c["command"])})
     for s in services:
         if s["readiness"] is not None:cmd(s["readiness"])
-    # No content leaves controller except the selected files via sandbox snapshot.
-    source=[]
-    total=0
-    for path in sorted(grant.files):
-        info=project.path_at(root,path).stat()
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
-            raise res.ContractError("Source must be a regular non-hardlinked file")
-        raw=project.read_bytes(root,path,sp.MAX_FILE)
-        total+=len(raw)
-        if total>min(sp.MAX_SOURCE,grant.disk_mib*sp.MIB):
-            raise res.ContractError("Environment source exceeds approved snapshot budget")
-        source.append({"path":path,"sha256":project.digest(raw),"size":len(raw),
-                       "mode":0o555 if info.st_mode&0o111 else 0o444})
     if len(services)>8 or len(steps)>64 or len(runtimes)>2:
         raise res.ContractError("Environment plan exceeds supported dimensions")
-    if topology=="sidecars":
-        from .environment_sidecars import allocation, ports
-        allocation(grant,services)
-        ports(services)
     result={"version":1,"topology":topology,"mode":mode,"manifest_sha256":digest(bundle),"grant_sha256":digest(asdict(grant)),
             "source":source,"snapshot_sha256":digest(source),"runtimes":runtimes,"services":services,"steps":steps,
             "seconds":grant.seconds,"image":grant.image,"runtime":grant.runtime}
     result["environment_lock"]=lock(result,grant,backend.capabilities())
+    backend.validate(result,grant)
     if len(project.json_bytes(result))>MAX_PLAN:
         raise res.ContractError("Environment plan too large")
     return {**result,"plan_sha256":digest(result),"authorized":False}

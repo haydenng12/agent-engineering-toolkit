@@ -178,7 +178,7 @@ class EnvironmentPlanTests(ProjectFixture,unittest.TestCase):
         with patch("aet.environment.project.load",return_value=self.bundle),patch("aet.environment.project.drift",return_value={"changes":[]}):
             spec=e.plan(self.root,self.g,"full","sidecars")
             self.assertEqual(spec["services"][0]["routes"][0]["path"],"/items")
-            with patch("aet.environment.sandbox.execute",return_value={"outcome":"completed","cleanup_confirmed":True,"snapshot":spec["snapshot_sha256"],"grant_sha256":spec["grant_sha256"],"environment_lock_sha256":spec["environment_lock"]["lock_sha256"],"backend":{"image":spec["image"],"runtime":spec["runtime"]}}) as execute:
+            with patch("aet.environment.sandbox.execute",return_value={"outcome":"completed","cleanup_confirmed":True,"snapshot":spec["snapshot_sha256"],"grant_sha256":spec["grant_sha256"],"environment_lock_sha256":spec["environment_lock"]["lock_sha256"],"backend":{"image":spec["image"],"runtime":spec["runtime"]},"observed_services":[{"id":s["id"],"image":s.get("image") or spec["image"],"runtime":spec["runtime"],"readiness":"process-started"} for s in spec["services"]]}) as execute:
                 self.assertTrue(e.run(self.root,self.parent/"state",self.g,"full",spec["plan_sha256"],"sidecars")["clean"])
                 self.assertTrue(execute.call_args.kwargs["argv_factory"]([]))
             self.g=dataclasses.replace(self.g,files=tuple(p for p in self.g.files if p!="mock.json"))

@@ -13,6 +13,12 @@ class DockerBackend:
     def capabilities(self):
         return Capabilities("docker-linux-v1",("runc","runsc"),("local","sidecars"),unsupported_pairs=(("runsc","sidecars"),))
 
+    def validate(self,spec,grant):
+        if spec["topology"]=="sidecars":
+            from .environment_sidecars import allocation,ports
+            allocation(grant,spec["services"])
+            ports(spec["services"])
+
     def execute(self,root,state,grant,spec,diagnostic_sink=None):
         runner=files("aet").joinpath("environment_mock_worker.py").read_text(encoding="utf-8")+"\n"+files("aet").joinpath("environment_worker.py").read_text(encoding="utf-8")
         def make_argv(descriptors):

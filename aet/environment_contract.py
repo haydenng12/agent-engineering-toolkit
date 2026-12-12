@@ -14,7 +14,8 @@ VERSION=1
 CODE=("environment.py","environment_contract.py","environment_backend.py",
       "environment_worker.py","environment_service_worker.py","environment_mock_worker.py",
       "environment_sidecars.py","environment_registry.py","environment_compose.py","environment_mock.py",
-      "sandbox.py","sandbox_policy.py","sandbox_watchdog.py","sandbox_host.py","service_broker.py","adapters.py")
+      "sandbox.py","sandbox_policy.py","sandbox_watchdog.py","sandbox_host.py","service_broker.py","adapters.py",
+      "compatibility.json","project.py","transactions.py")
 
 def digest(value):
     return "sha256:"+project.digest(project.json_bytes(value))
@@ -32,6 +33,7 @@ class Capabilities:
 
 class Backend(Protocol):
     def capabilities(self)->Capabilities:...
+    def validate(self,spec,grant)->None:...
     def execute(self,root,state,grant,spec,diagnostic_sink=None)->dict:...
 
 def requirements(spec):
@@ -84,6 +86,10 @@ def observation(spec,outcome):
            outcome.get("backend",{}).get("image")==spec["image"] and
            outcome.get("backend",{}).get("runtime")==spec["runtime"] and
            outcome.get("environment_lock_sha256")==spec["environment_lock"]["lock_sha256"])
+    if spec["topology"]=="sidecars":
+        expected={s["id"]:(s.get("image") or spec["image"],spec["runtime"],"trusted-functional-probe" if s.get("profile",{}).get("probe",{}).get("kind")=="exec" else "process-started") for s in spec["services"] if s["adapter"]!="sqlite"}
+        actual={s["id"]:(s["image"],s["runtime"],s["readiness"]) for s in outcome.get("observed_services",[])}
+        bound=bound and actual==expected
     return {"version":VERSION,"environment_lock_sha256":spec["environment_lock"]["lock_sha256"],
             "plan_sha256":spec["plan_sha256"],"workload":outcome,"clean":clean and bound,
             "identity_observed":bound,"authorized":False,

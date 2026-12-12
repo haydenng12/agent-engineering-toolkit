@@ -131,3 +131,21 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         broker=br.Broker([route],20,max_bytes=2047)
         with self.assertRaises(res.ContractError):await broker.call(params,"sid")
         self.assertEqual(broker.reserved_bytes,0)
+
+    async def test_explicit_zero_cost_authorization(self):
+        from dataclasses import asdict
+        import tempfile
+        from pathlib import Path
+        route=br.Route("echo","http://127.0.0.1:8080/echo",1,1024,5)
+        grant={"version":1,"session_id":"sid","seconds":20,"max_calls":1,"max_bytes":2048,"max_cost_microusd":0,"routes":[asdict(route)]}
+        encode=lambda g:json.dumps(g).encode()
+        broker=br.authorized_broker(encode(grant))
+        self.assertEqual(broker.session_id,"sid")
+        for bad in ({**grant,"version":True},{**grant,"max_cost_microusd":1},{**grant,"routes":[]},
+                    {**grant,"routes":[{}]},{**grant,"routes":[{**asdict(route),"kind":"provider"}]}):
+            with self.assertRaises(res.ContractError):br.authorized_broker(encode(bad))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/"project";root.mkdir()
+            path=Path(tmp)/"grant.json";path.write_bytes(encode(grant))
+            self.assertEqual(br.load_authorized_broker(path,root).session_id,"sid")
+            with self.assertRaises(res.ContractError):br.load_authorized_broker(root/"grant.json",root)

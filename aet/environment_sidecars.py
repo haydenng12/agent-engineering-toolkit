@@ -118,8 +118,12 @@ def start(backend,run,grant,services,remaining,watchdog,diagnostic_sink=None,att
                     raise res.ContractError("Service container exited before readiness: "+s["id"])
                 time.sleep(.05)
 
+        s["observed_image"]=g.image
+        s["observed_runtime"]=g.runtime
+        s["readiness_level"]="process-started"
         if s["kind"]=="docker" and s["profile"]["probe"]["kind"]=="exec":
             functional_ready(backend,name,s,remaining,watchdog)
+            s["readiness_level"]="trusted-functional-probe"
         if network=="none":
             ident=info["Id"]
             if not re.fullmatch(r"[a-f0-9]{64}",ident):raise res.ContractError("Invalid service container identity")
@@ -134,9 +138,7 @@ def functional_ready(backend,name,service,remaining,watchdog):
     while time.monotonic()<deadline:
         if watchdog.proc.poll() is not None or not backend.inspect(name,timeout=min(2,remaining()))["State"]["Running"]:
             raise res.ContractError("Service stopped before functional readiness")
-        try:
-            result=backend.call(["exec","--user","65532:65532",name,*args],timeout=min(2,remaining()))
-            if result.returncode==0:return
-        except __import__("subprocess").TimeoutExpired:pass
+        # Do not retry a timed-out exec: its process might survive until group teardown.
+        if backend.probe(name,args,timeout=min(5,remaining())):return
         time.sleep(.15)
     raise res.ContractError("Service functional readiness deadline exceeded")

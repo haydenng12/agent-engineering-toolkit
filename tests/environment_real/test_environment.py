@@ -203,3 +203,25 @@ with urllib.request.urlopen(os.environ['HTTP_MOCK_URL']+'/unavailable') as r: as
             spec=e.plan(self.root,grant,"full","sidecars",registry)
             result=e.run(self.root,self.state,grant,"full",spec["plan_sha256"],"sidecars",registry)
         self.assertTrue(result["clean"],result)
+
+    def test_service_death_during_workload_is_not_success(self):
+        import threading
+        import time
+        marker=threading.Event()
+        task=self.root/"app/task.py"
+        task.write_text(CODE+"\nif mode=='check':\n    print('fixture-ready-for-service-failure',flush=True)\n    __import__('time').sleep(4)\n")
+        spec=e.plan(self.root,self.grant,"full","sidecars")
+        def capture(label,data):
+            if label=="workload" and b"fixture-ready-for-service-failure" in data:marker.set()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            future=pool.submit(e.run,self.root,self.state,self.grant,"full",spec["plan_sha256"],"sidecars",diagnostic_sink=capture)
+            self.assertTrue(marker.wait(90),"Workload did not reach service failure fixture")
+            record=next(json.loads(p.read_bytes()) for p in self.state.glob("aet-*/run.json"))
+            backend=sandbox.Docker(self.state)
+            backend.require(["kill",record["sidecars"][-1]])
+            result=future.result(timeout=45)
+        self.assertFalse(result["clean"],result)
+        self.assertTrue(result["workload"]["cleanup_confirmed"],result)
+        self.assertEqual(result["workload"]["outcome"],"service_failed")
+        for name in [record["name"],*record["sidecars"]]:
+            with self.assertRaises(res.ContractError):backend.inspect(name)

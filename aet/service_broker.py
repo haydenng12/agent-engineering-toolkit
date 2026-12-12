@@ -141,3 +141,40 @@ class Broker:
         finally:self.busy=False
     def close(self):
         self.closed=True
+
+
+@dataclass(frozen=True)
+class Authorization:
+    session_id:str
+    routes:tuple
+    seconds:int
+    max_calls:int
+    max_bytes:int
+    max_cost_microusd:int=0
+
+def authorized_broker(raw):
+    """Parse an operator-controlled grant; never expose this entrypoint to the peer."""
+    from contracts import res
+    data=res.parse_yaml(raw)
+    required={"version","session_id","seconds","max_calls","max_bytes","max_cost_microusd","routes"}
+    if not isinstance(data,dict) or set(data)!=required or type(data["version"]) is not int or data["version"]!=1:
+        raise ContractError("Invalid broker authorization")
+    require_text(data["session_id"],"broker session",256)
+    if type(data["max_cost_microusd"]) is not int or data["max_cost_microusd"]!=0:
+        raise ContractError("Only zero-cost local service authorization is supported")
+    if not isinstance(data["routes"],list) or not 1<=len(data["routes"])<=32:
+        raise ContractError("Invalid authorized routes")
+    routes=[]
+    for value in data["routes"]:
+        if not isinstance(value,dict) or set(value)!={"name","endpoint","max_calls","max_bytes","seconds","kind"}:
+            raise ContractError("Invalid authorized service route")
+        route=Route(**value)
+        validate_route(route)
+        routes.append(route)
+    return Broker(routes,data["seconds"],session_id=data["session_id"],max_calls=data["max_calls"],max_bytes=data["max_bytes"])
+
+def load_authorized_broker(path,root):
+    from .sandbox_policy import external_path
+    from contracts import res
+    with external_path(path,root).open("rb") as stream:
+        return authorized_broker(stream.read(res.MAX_BYTES+1))
