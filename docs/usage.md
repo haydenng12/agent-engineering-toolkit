@@ -41,3 +41,5 @@ or project skills directory. The toolkit does not change AGENTS.md or assume
 a particular agent. Instruct your agent to use relevant skills and run the
 project verification command. Existing files are preserved; updates require
 explicit review and copying.
+
+Inspect the plan with --list (and --setup if applicable) before executing it. The runner fails if engineering.json changes during verification; this detects accidental mutation, not adversarial tampering. Enable required status checks in GitHub only after reviewing the workflow and observing a successful run. Branch protection availability depends on your GitHub plan.

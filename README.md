@@ -12,7 +12,7 @@ Python 3.10+; no toolkit dependencies or model credentials.
 5. Review engineering.json and the generated CI workflow; customize as needed.
 6. From the target project: python .engineering/verify.py --full
 
-Use --quick for fast checks; --setup explicitly runs configured installation
+Use --list to inspect the exact planned commands without executing them. Use --quick for fast checks; --setup explicitly runs configured installation
 steps. A failing or missing required command returns nonzero. Reports are stored
 in .engineering/reports and can be uploaded by CI.
 

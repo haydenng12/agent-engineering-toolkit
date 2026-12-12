@@ -38,11 +38,23 @@
         "-m",
         "pytest"
       ],
-      "quick": false,
+      "quick": true,
       "files": [
         "pytest.ini"
       ],
-      "dependency": "pytest"
+      "dependency": "pytest",
+      "timeout": 600
+    },
+    {
+      "name": "pyright",
+      "argv": [
+        "pyright"
+      ],
+      "quick": true,
+      "files": [
+        "pyrightconfig.json"
+      ],
+      "dependency": "pyright"
     }
   ]
 }

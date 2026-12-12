@@ -25,6 +25,24 @@ def discover(root, depth=4):
         if MARKERS.intersection(files):
             yield path, set(files)
 
+def inherited_manager(path, root):
+    for parent in path.parents:
+        if not parent.is_relative_to(root):
+            break
+        if (parent / "package.json").is_file():
+            pkg = json.loads((parent / "package.json").read_text(encoding="utf-8"))
+            explicit = pkg.get("packageManager", "").split("@", 1)[0]
+            if explicit:
+                return explicit
+        locks = {manager for lock, manager in (("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"),
+                  ("package-lock.json", "npm"), ("npm-shrinkwrap.json", "npm"))
+                 if (parent / lock).is_file()}
+        if len(locks) > 1:
+            return "conflicting"
+        if locks:
+            return next(iter(locks))
+    return None
+
 def detect(root):
     root = Path(root).resolve()
     checks, setup, projects, warnings = [], [], [], []
@@ -42,7 +60,7 @@ def detect(root):
             for entry in profile("python")["checks"]:
                 if any(marker in files for marker in entry.get("files", [])) or (
                     entry.get("dependency") and entry["dependency"] in manifest):
-                    add(checks, path, entry["name"], entry["argv"], entry["quick"])
+                    add(checks, path, entry["name"], entry["argv"], entry["quick"], entry.get("timeout", 300))
             if (path / "tests").is_dir() and not any(c["cwd"] == cwd and c["name"].endswith(":pytest") for c in checks):
                 warnings.append(f"{cwd}: tests found but pytest not declared; choose the correct test command")
             if "requirements.txt" in files:
@@ -62,7 +80,10 @@ def detect(root):
                 explicit and locks and explicit not in locks):
                 warnings.append(f"{cwd}: unsupported or conflicting package manager; configure manually")
                 continue
-            manager = explicit or next(iter(locks), "npm")
+            manager = explicit or next(iter(locks), None) or inherited_manager(path, root) or "npm"
+            if manager not in {"npm", "pnpm", "yarn"}:
+                warnings.append(f"{cwd}: unsupported or conflicting inherited manager; configure manually")
+                continue
             deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
             language = "typescript" if "typescript" in deps or "tsconfig.json" in files else "javascript"
             projects.append({"path": cwd, "language": language, "manager": manager})
@@ -136,6 +157,9 @@ def main():
         config = detect(root)
         print(json.dumps(config, indent=2))
         if args.apply:
+            existing = root / "engineering.json"
+            if existing.is_file():
+                config = json.loads(existing.read_bytes())
             install(root, config, args.ci)
         return 0
     except (OSError, ValueError, TypeError) as exc:

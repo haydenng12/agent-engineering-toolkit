@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -13,7 +12,6 @@ import time
 import uuid
 
 MANAGERS = {"npm", "pnpm", "yarn"}
-SAFE_SCRIPT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]*$")
 
 def validate(config, root):
     if not isinstance(config, dict) or config.get("version", 1) != 1:
@@ -112,6 +110,12 @@ def verify(root, mode, *, setup=False, report_dir=None):
         raise ValueError("No checks configured for this mode")
     if mode not in ("quick", "full"):
         raise ValueError("Unknown mode")
+    dest = None
+    if report_dir is not None:
+        dest = (root / report_dir).resolve()
+        if not dest.is_relative_to(root):
+            raise ValueError("Report directory escapes project")
+        dest.mkdir(parents=True, exist_ok=True)
     commit = git(root, "rev-parse", "HEAD")
     status = git(root, "status", "--porcelain")
     results = []
@@ -126,17 +130,22 @@ def verify(root, mode, *, setup=False, report_dir=None):
                         "error": "Setup failed"} for c in selected)
     else:
         results.extend(run_check(root, c) for c in selected)
+    try:
+        unchanged = (root / "engineering.json").read_bytes() == raw
+    except OSError:
+        unchanged = False
+    if not unchanged:
+        results.append({"name": "configuration-integrity", "status": "failed",
+                        "exit_code": None, "error": "Configuration changed during execution"})
     failed = any(r["status"] != "passed" for r in results)
     report = {"schema": 1, "mode": mode, "setup_requested": setup,
               "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
               "commit": commit, "dirty_before": bool(status) if status is not None else None,
+              "config_unchanged": unchanged,
+              "commit_after": git(root, "rev-parse", "HEAD"),
               "config_sha256": hashlib.sha256(raw).hexdigest(),
               "passed": not failed, "checks": results}
-    if report_dir is not None:
-        dest = (root / report_dir).resolve()
-        if not dest.is_relative_to(root):
-            raise ValueError("Report directory escapes project")
-        dest.mkdir(parents=True, exist_ok=True)
+    if dest is not None:
         with (dest / (uuid.uuid4().hex + ".json")).open("x", encoding="utf-8") as f:
             json.dump(report, f, indent=2)
             f.write("\n")
@@ -150,10 +159,19 @@ def main():
     modes.add_argument("--mode", choices=["quick", "full"], default="full")
     modes.add_argument("--quick", action="store_const", const="quick", dest="mode")
     modes.add_argument("--full", action="store_const", const="full", dest="mode")
+    parser.add_argument("--list", action="store_true", help="Print selected commands without executing them")
     parser.add_argument("--setup", action="store_true", help="Run reviewed dependency setup steps first")
     parser.add_argument("--report-dir", type=Path, default=Path(".engineering/reports"))
     args = parser.parse_args()
     try:
+        if args.list:
+            root = args.project.resolve()
+            checks, setup = validate(json.loads((root / "engineering.json").read_bytes()), root)
+            selected = [c for c in checks if args.mode == "full" or c.get("quick", False)]
+            if not selected:
+                raise ValueError("No checks configured for this mode")
+            print(json.dumps({"setup": setup if args.setup else [], "checks": selected}, indent=2))
+            return 0
         return verify(args.project, args.mode, setup=args.setup, report_dir=args.report_dir)
     except (OSError, ValueError, TypeError) as exc:
         print(f"Verification configuration error: {exc}", file=sys.stderr)
