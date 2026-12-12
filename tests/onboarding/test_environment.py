@@ -124,3 +124,62 @@ class EnvironmentPlanTests(ProjectFixture,unittest.TestCase):
                     {"services":{"db":{**s,"build":"."}}},
                     {"services":{"db":{**s,"environment":{"TOKEN":"secret"}}}}):
             with self.assertRaises(res.ContractError):expand(json.dumps(bad).encode(),"stack",self.g.image)
+
+    def test_sidecar_controller_and_cleanup(self):
+        from aet import environment_sidecars as side
+        from unittest.mock import Mock
+        from types import SimpleNamespace
+        from tempfile import TemporaryDirectory
+        g=dataclasses.replace(self.g,memory_mib=512,disk_mib=256,cpu_millicores=1000,pids=128)
+        services=[{"id":"db","adapter":"postgres"},{"id":"sql","adapter":"sqlite"},{"id":"cache","adapter":"redis"}]
+        main,grants=side.allocation(g,services)
+        self.assertEqual(len(grants),2)
+        self.assertEqual(side.allocation(g,[]),(g,[]))
+        backend=Mock()
+        backend.inspect.side_effect=[{"Id":"a"*64},{"State":{"Running":True}},{"Id":"b"*64},{"State":{"Running":True}}]
+        watchdog=Mock();watchdog.proc.poll.return_value=None
+        with patch("aet.sandbox.assert_config") as check:
+            main,net,desc=side.start(backend,"aet-fixture",g,services,lambda:20,watchdog)
+        self.assertEqual(net,"container:"+"a"*64)
+        self.assertEqual(check.call_count,2)
+        self.assertEqual(len(desc),2)
+        self.assertIn("--network=none",backend.require.call_args_list[0].args[0])
+        self.assertIn("--network=container:"+"a"*64,backend.require.call_args_list[2].args[0])
+        watchdog.proc.poll.return_value=1
+        with self.assertRaises(res.ContractError):side.start(backend,"aet-fixture",g,services,lambda:20,watchdog)
+        watchdog.proc.poll.return_value=None
+        for info in ({"Id":"invalid"},{"Id":"a"*64}):
+            backend.inspect.side_effect=[info,{"State":{"Running":info["Id"]=="invalid"}}]
+            with patch("aet.sandbox.assert_config"),self.assertRaises(res.ContractError):
+                side.start(backend,"aet-fixture",g,services,lambda:20,watchdog)
+        with TemporaryDirectory() as tmp:
+            state=Path(tmp);run="aet-fixture";(state/run).mkdir()
+            journal=state/run/"run.json"
+            journal.write_text(json.dumps({"sidecars":side.names(run,desc)}))
+            backend.cleanup.return_value=True
+            self.assertTrue(side.group_cleanup(backend,run,state,10))
+            self.assertEqual([c.args[0] for c in backend.cleanup.call_args_list[-3:]],[run,run+"-svc-1",run+"-svc-0"])
+            backend.cleanup.return_value=False
+            self.assertFalse(side.group_cleanup(backend,run,state,10))
+            self.assertFalse(side.group_cleanup(backend,run,state,0))
+            journal.write_text(json.dumps({"sidecars":["unrelated"]}))
+            with self.assertRaises(res.ContractError):side.group_cleanup(backend,run,state,10)
+
+    def test_compose_and_mock_plans(self):
+        self.g=dataclasses.replace(self.g,memory_mib=512,disk_mib=256,cpu_millicores=1000,pids=128,
+                                   files=(*self.g.files,"compose.json","mock.json"))
+        service=self.bundle["environment"]["services"]["value"][0]
+        service.update(adapter="compose",config="compose.json",bindings=[])
+        self.bundle["policy"]["environment_allowlist"]["value"]=["HTTP_MOCK_URL"]
+        doc={"services":{"mock":{"image":self.g.image,"x-aet-adapter":"http-mock",
+             "x-aet-bindings":[{"output":"base-url","environment_variable":"HTTP_MOCK_URL"}],"x-aet-config":"mock.json"}}}
+        (self.root/"compose.json").write_text(json.dumps(doc))
+        (self.root/"mock.json").write_text(json.dumps({"routes":[{"path":"/items","status":200,"body":{"items":[]}}]}))
+        with patch("aet.environment.project.load",return_value=self.bundle),patch("aet.environment.project.drift",return_value={"changes":[]}):
+            spec=e.plan(self.root,self.g,"full","sidecars")
+            self.assertEqual(spec["services"][0]["routes"][0]["path"],"/items")
+            with patch("aet.environment.sandbox.execute",return_value={"outcome":"completed","cleanup_confirmed":True}) as execute:
+                self.assertTrue(e.run(self.root,self.parent/"state",self.g,"full",spec["plan_sha256"],"sidecars")["clean"])
+                self.assertTrue(execute.call_args.kwargs["argv_factory"]([]))
+            self.g=dataclasses.replace(self.g,files=tuple(p for p in self.g.files if p!="mock.json"))
+            with self.assertRaises(res.ContractError):e.plan(self.root,self.g,"full","sidecars")
