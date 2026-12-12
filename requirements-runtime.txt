@@ -1,0 +1,9 @@
+# Exact direct and transitive runtime versions for supported Python 3.10/3.12.
+# This is a version lock, not a verified wheel-hash lock.
+attrs==25.3.0
+jsonschema==4.26.0
+jsonschema-specifications==2025.4.1
+PyYAML==6.0.3
+referencing==0.36.2
+rpds-py==0.27.1
+typing-extensions==4.15.0
