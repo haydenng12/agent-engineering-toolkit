@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "name": "Feature",
+  "stages": [
+    {
+      "id": "01_explore",
+      "role": "explorer",
+      "guidance": "Identify requirements, architecture boundaries and acceptance criteria.",
+      "requires": []
+    },
+    {
+      "id": "02_implement",
+      "role": "implementer",
+      "guidance": "Implement the accepted feature and its regression checks.",
+      "requires": [
+        "01_explore"
+      ]
+    },
+    {
+      "id": "03_verify",
+      "role": "verifier",
+      "guidance": "Run independent protected verification against the candidate.",
+      "requires": [
+        "02_implement"
+      ]
+    },
+    {
+      "id": "04_review",
+      "role": "reviewer",
+      "guidance": "Evaluate correctness, regression risk and independent evidence.",
+      "requires": [
+        "02_implement",
+        "03_verify"
+      ]
+    }
+  ],
+  "references": []
+}

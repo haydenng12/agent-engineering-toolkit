@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "name": "Engineering audit",
+  "stages": [
+    {
+      "id": "01_explore",
+      "role": "explorer",
+      "guidance": "Map the current system and collect cited observations.",
+      "requires": []
+    },
+    {
+      "id": "02_review",
+      "role": "reviewer",
+      "guidance": "Assess observations against approved engineering requirements.",
+      "requires": [
+        "01_explore"
+      ]
+    }
+  ],
+  "references": []
+}

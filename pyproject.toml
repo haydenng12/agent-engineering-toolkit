@@ -18,4 +18,4 @@ package-dir = {aet_schema_data = "schemas"}
 
 [tool.setuptools.package-data]
 aet_schema_data = ["*.json"]
-aet = ["compatibility.json"]
+aet = ["compatibility.json", "icm_vendor/*.json", "icm_vendor/LICENSE", "icm_vendor/*.md", "icm_vendor/references/*.md", "icm_vendor/assets/templates/*", "icm_vendor/scripts/*.py", "workflow_templates/*.json", "dependency_parser.cjs"]

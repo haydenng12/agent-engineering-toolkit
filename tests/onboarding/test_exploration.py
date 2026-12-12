@@ -70,6 +70,18 @@ class ExplorerTests(unittest.TestCase):
         self.assertEqual(self.code.read_bytes(),b'"""Example application."""\nprint("not executed")\n')
         self.assertNotIn("identity",{q["field"] for q in ex.plan(self.root)["questions"] if q["domain"]=="project"})
 
+    def test_icm_exploration_import(self):
+        from aet import icm
+        m=icm.migration(self.root)
+        icm.migration(self.root,apply=True,approved_digest=m["migration_sha256"])
+        self.assertEqual(ex.plan(self.root)["reference_catalog"],".engineering/CONTEXT.md")
+        self.assertEqual(ex.plan(self.root)["layout"],"icm")
+        result=ex.import_result(self.root,self.payload(),apply=True)
+        self.assertTrue(result["applied"])
+        self.assertEqual(project.load(self.root)["project"]["identity"]["status"],"inferred")
+        self.assertFalse(project.path_at(self.root,icm.LEGACY["project"]).exists())
+        self.assertEqual((self.root/"AGENTS.md").read_bytes(),b"Preserve my instructions\n")
+
     def test_no_overwrite_or_stale_manifest(self):
         before=self.payload()
         project.set_field(self.root,"project","identity",before["answers"][0]["record"]["value"],

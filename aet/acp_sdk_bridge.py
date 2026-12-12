@@ -50,6 +50,9 @@ class SDKConnection:
             read_text_file=write_text_file=create_terminal=terminal_output=release_terminal=wait_for_terminal_exit=kill_terminal=deny
             async def ext_method(self,method,params):
                 # ACP SDK supplies the vendor method without its leading underscore.
+                if method in ("aet/context/read","_aet/context/read"):
+                    try:return owner.adapter.read_context(params)
+                    except ContractError:raise RequestError.method_not_found("AET context read denied") from None
                 if method not in ("aet/service","_aet/service") or owner.broker is None:
                     return await self.deny()
                 if owner.adapter._state!="prompting" or owner.adapter.session is None:

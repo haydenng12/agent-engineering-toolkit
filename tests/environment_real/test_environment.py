@@ -225,3 +225,13 @@ with urllib.request.urlopen(os.environ['HTTP_MOCK_URL']+'/unavailable') as r: as
         self.assertEqual(result["workload"]["outcome"],"service_failed")
         for name in [record["name"],*record["sidecars"]]:
             with self.assertRaises(res.ContractError):backend.inspect(name)
+
+
+    def test_icm_migrated_environment(self):
+        from aet import icm
+        before=e.plan(self.root,self.grant,"full","sidecars")
+        m=icm.migration(self.root)
+        icm.migration(self.root,apply=True,approved_digest=m["migration_sha256"])
+        after=e.plan(self.root,self.grant,"full","sidecars")
+        self.assertEqual(before,after)
+        self.assertTrue(self.run_env("full","sidecars")["clean"])
