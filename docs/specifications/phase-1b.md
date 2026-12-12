@@ -15,7 +15,7 @@ Use aet --project PATH before the subcommand.
 - validate: structural/semantic validation of the six domains.
 - doctor --operation verify: planning blockers, never authorizes execution.
 - docs sync / docs sync --apply: preview/atomically replace the generated region.
-- drift: compare bounded source hashes and generated documentation. drift --acknowledge REASON --apply explicitly accepts a reviewed source baseline without confirming any declarations.
+- drift: compare bounded source hashes and generated documentation. drift --acknowledge REASON --apply explicitly accepts a reviewed source baseline without confirming any declarations. Add --location app to explicitly track another directory; no source tree walk.
 - set-field DOMAIN FIELD --status confirmed --source SOURCE --value-json JSON --apply: edit one record after validating the entire bundle. Preview by omitting --apply; use docs sync afterward.
 - compatibility: exact candidate version matrix.
 - verify --plan --quick / verify --plan --full: pure plan and explicit blockers; no project command execution.
@@ -24,7 +24,7 @@ For fields not discovered, edit the YAML record with confirmed typed value, prov
 
 ## Candidate compatibility matrix
 
-Exact pins, not arbitrary version ranges or claims of latest support. The candidate matrix is machine-readable in aet/compatibility.json. Test two versions per Node package-manager family on Windows/macOS/Linux with Node 22.14.0; test Python 3.10.16/3.12.10 with pip, uv and Poetry. Unsupported exact versions fail closed. npm/pnpm/Yarn tests provision the real CLI, generate lockfiles in disposable fixtures, reinstall using locked mode, exercise successful and failing scripts, test local dependencies and workspaces, and reject missing dependencies without changing lockfiles. Python fixtures cover pip hash validation, uv and Poetry locked project setup and failure behavior. Check actual CI logs before advertising support. Version resolution is an exact declared pin, not automatic installation of arbitrary versions. Toolchain acquisition and execution inside sandbox will be implemented in 1C. Runtime manifest package_manager name for both Yarn generations is yarn; version selects the generation.
+Exact pins, not arbitrary version ranges or claims of latest support. The candidate matrix is machine-readable in aet/compatibility.json. Test two versions per Node package-manager family on Windows/macOS/Linux with Node 22.14.0; test Python 3.10/3.12 with pip, uv and Poetry; the exact candidate patch versions reflect observed Phase 1A runner availability (3.10.11/3.10.22 and 3.12.10/3.12.16). CI selects installed minor series, records actual interpreter, and the adapter rejects unlisted exact patches. Unsupported exact versions fail closed. npm/pnpm/Yarn tests provision the real CLI, generate lockfiles in disposable fixtures, reinstall using locked mode, exercise successful and failing scripts, test local dependencies and workspaces, and reject missing dependencies without changing lockfiles. Python fixtures cover pip hash validation, uv and Poetry locked project setup and failure behavior. Check actual CI logs before advertising support. Version resolution is an exact declared pin, not automatic installation of arbitrary versions. Toolchain acquisition and execution inside sandbox will be implemented in 1C. Runtime manifest package_manager name for both Yarn generations is yarn; version selects the generation.
 
 ## Dependencies and provenance
 

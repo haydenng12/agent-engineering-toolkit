@@ -292,7 +292,7 @@ def drift(root):
     return {"changes":changes,"clean":not changes,"authorized":False}
 
 
-def acknowledge_drift(root, reason, *, apply=False):
+def acknowledge_drift(root, reason, *, apply=False, locations=None):
     """Record explicitly reviewed source changes; does not change manifest status."""
     if not isinstance(reason,str) or not reason.strip() or len(reason)>500:
         raise ContractError("A nonempty review reason of at most 500 characters is required")
@@ -304,7 +304,9 @@ def acknowledge_drift(root, reason, *, apply=False):
         raise ContractError("Missing discovery baseline; recover it explicitly")
     original=read_bytes(root,BASE+"/discovery.json")
     old=res.parse_yaml(original)
-    locations=old["locations"]
+    locations=sorted(set(old["locations"] + (locations or [])))
+    if len(locations)>32 or any(not path_at(root,p).is_dir() for p in locations):
+        raise ContractError("Invalid explicit tracking locations")
     # No re-discovery or inference: rehash only the declared marker set.
     sources={}
     for location in locations:

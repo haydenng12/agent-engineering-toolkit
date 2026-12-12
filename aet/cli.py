@@ -19,7 +19,7 @@ def verify_plan(root, mode):
         for runtime in res.get(bundle,"environment","runtimes"):
             try:
                 plan = adapters.resolve(runtime)
-                project.read_bytes(root,plan["lockfile"])
+                plan["lockfile_sha256"]=project.digest(project.read_bytes(root,plan["lockfile"]))
                 runtimes.append(plan)
             except (OSError,res.ContractError) as exc:
                 blockers.append(f"{runtime['id']}: {exc}")
@@ -37,7 +37,11 @@ def verify_plan(root, mode):
     return {"mode":mode,"ready_for_planning":not blockers,"authorized":False,
             "drift":changes,
             "execution":"not implemented; requires Phase 1C sandbox",
-            "blockers":blockers,"runtimes":runtimes,"checks":checks}
+            "blockers":blockers,"runtimes":runtimes,"checks":checks,
+            "setup":res.get(bundle,"environment","setup") if not blockers else None,
+            "services":res.get(bundle,"environment","services") if mode=="full" and not blockers else [],
+            "migrations":res.get(bundle,"environment","migrations") if mode=="full" and not blockers else [],
+            "seed":res.get(bundle,"environment","seed") if mode=="full" and not blockers else []}
 
 
 def main(argv=None):
@@ -59,6 +63,7 @@ def main(argv=None):
     drift=sub.add_parser("drift")
     drift.add_argument("--acknowledge",metavar="REASON")
     drift.add_argument("--apply",action="store_true")
+    drift.add_argument("--location",action="append",help="Add explicitly reviewed configuration directory")
     field=sub.add_parser("set-field")
     field.add_argument("domain",choices=res.DOMAINS)
     field.add_argument("field")
@@ -81,7 +86,9 @@ def main(argv=None):
             result=adapters.MATRIX
         elif args.action in ("init","onboard","discover"):
             if args.action=="init":
-                proposal={"bundle":project.empty_bundle(),"sources":{},"locations":[],"hints":[],"legacy":None}
+                proposal=project.discover(root,["."])
+                if proposal["sources"]:
+                    raise res.ContractError("Existing configuration detected; use onboard")
             else:
                 proposal=project.discover(root,args.location or ["."])
             result=proposal if args.action=="discover" else {
@@ -95,9 +102,9 @@ def main(argv=None):
         elif args.action=="docs":
             result=project.sync_docs(root,apply=args.apply)
         elif args.action=="drift":
-            if args.apply and not args.acknowledge:
+            if (args.apply or args.location) and not args.acknowledge:
                 raise res.ContractError("--apply requires --acknowledge REASON")
-            result=project.acknowledge_drift(root,args.acknowledge,apply=args.apply) if args.acknowledge else project.drift(root)
+            result=project.acknowledge_drift(root,args.acknowledge,apply=args.apply,locations=args.location) if args.acknowledge else project.drift(root)
         elif args.action=="set-field":
             result=project.set_field(root,args.domain,args.field,json.loads(args.value_json),args.status,args.source,args.reason,apply=args.apply)
         else:

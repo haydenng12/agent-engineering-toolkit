@@ -177,3 +177,22 @@ class ProjectTests(unittest.TestCase):
             project.set_field(self.root,"project","schema_version",1,"confirmed","Maintainer",None)
         with self.assertRaises(res.ContractError):
             project.set_field(self.root,"project","identity",None,"confirmed","Maintainer",None)
+
+    def test_tracking_new_location(self):
+        project.initialize(self.root,project.discover(self.root),apply=True)
+        self.node()
+        self.assertTrue(project.drift(self.root)["clean"])
+        project.acknowledge_drift(self.root,"Reviewed new application",apply=True,locations=["app"])
+        self.write("app/package.json",'{"scripts":{}}')
+        self.assertFalse(project.drift(self.root)["clean"])
+
+    def test_plan_blocked_on_unsupported_runtime_or_source_drift(self):
+        source=Path(__file__).resolve().parents[2]/"fixtures/res-v1/service-project"
+        bundle=res.load_bundle(source)
+        self.write("app/package-lock.json","{}")
+        proposal={"bundle":bundle,"sources":{},"locations":[]}
+        project.initialize(self.root,proposal,apply=True)
+        project.set_field(self.root,"environment","runtimes",[{**bundle["environment"]["runtimes"]["value"][0],"version":"999.0.0"}],"confirmed","test",None,apply=True)
+        result=cli.verify_plan(self.root,"full")
+        self.assertFalse(result["ready_for_planning"])
+        self.assertTrue(any("not in compatibility" in b for b in result["blockers"]))
