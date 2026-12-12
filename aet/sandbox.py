@@ -394,7 +394,7 @@ def drain(proc,deadline,limit,cancelled,channel=None,capture=None):
                     except queue.Full:
                         return "transport_backpressure",count
 
-def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False,expected_manifest=None,expected_grant=None):
+def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False,expected_manifest=None,expected_grant=None,expected_snapshot=None):
     root=project.root_path(root)
     argv=command(argv)
     bundle=project.load(root)
@@ -433,6 +433,8 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                 staged=materialize(root,grant,snapshot,commit)
                 record["git_commit"]=staged["commit"]
             record["snapshot"]=staged["sha256"]
+            if expected_snapshot is not None and expected_snapshot!=record["snapshot"]:
+                raise res.ContractError("Source snapshot changed after environment approval")
             record["grant_sha256"]="sha256:"+project.digest(project.json_bytes(asdict(grant)))
             backend=docker_factory(state)
             record["backend"]=backend.info(grant,timeout=min(15,remaining()))

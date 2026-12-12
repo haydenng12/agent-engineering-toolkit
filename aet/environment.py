@@ -2,6 +2,7 @@
 import base64
 from dataclasses import asdict
 import json
+import stat
 from importlib.resources import files
 from pathlib import PurePosixPath
 
@@ -103,13 +104,21 @@ def plan(root,grant,mode):
         if s["readiness"] is not None:cmd(s["readiness"])
     # No content leaves controller except the selected files via sandbox snapshot.
     source=[]
+    total=0
     for path in sorted(grant.files):
+        info=project.path_at(root,path).stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
+            raise res.ContractError("Source must be a regular non-hardlinked file")
         raw=project.read_bytes(root,path,sp.MAX_FILE)
-        source.append({"path":path,"sha256":project.digest(raw)})
+        total+=len(raw)
+        if total>min(sp.MAX_SOURCE,grant.disk_mib*sp.MIB):
+            raise res.ContractError("Environment source exceeds approved snapshot budget")
+        source.append({"path":path,"sha256":project.digest(raw),"size":len(raw),
+                       "mode":0o555 if info.st_mode&0o111 else 0o444})
     if len(services)>8 or len(steps)>64 or len(runtimes)>2:
         raise res.ContractError("Environment plan exceeds supported dimensions")
     result={"version":1,"mode":mode,"manifest_sha256":digest(bundle),"grant_sha256":digest(asdict(grant)),
-            "source":source,"runtimes":runtimes,"services":services,"steps":steps,
+            "source":source,"snapshot_sha256":digest(source),"runtimes":runtimes,"services":services,"steps":steps,
             "seconds":grant.seconds,"image":grant.image,"runtime":grant.runtime}
     if len(project.json_bytes(result))>MAX_PLAN:
         raise res.ContractError("Environment plan too large")
@@ -126,7 +135,7 @@ def run(root,state,grant,mode,approved_digest):
     argv=["/usr/local/bin/python","-I","-S","-c",
           "import base64,sys;exec(compile(base64.b64decode(''.join(sys.argv[1:])), '<aet-environment>', 'exec'))"]
     argv.extend(payload[i:i+4000] for i in range(0,len(payload),4000))
-    outcome=sandbox.execute(root,state,grant,Role.IMPLEMENTER,argv,expected_manifest=spec["manifest_sha256"],expected_grant=spec["grant_sha256"])
+    outcome=sandbox.execute(root,state,grant,Role.IMPLEMENTER,argv,expected_manifest=spec["manifest_sha256"],expected_grant=spec["grant_sha256"],expected_snapshot=spec["snapshot_sha256"])
     return {"plan_sha256":approved_digest,"workload":outcome,
             "clean":outcome["outcome"]=="completed" and outcome["cleanup_confirmed"],
             "authorized":False,"evidence":"candidate-owned checks; not protected verification"}

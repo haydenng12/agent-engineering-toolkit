@@ -24,6 +24,7 @@ mode=__import__("sys").argv[1]
 if mode=="setup":
     import fixture_dep
     assert fixture_dep.VALUE==42
+    assert subprocess.check_output(["node","-e","console.log(require('fixture-node'))"],text=True).strip()=="42"
     assert set(n for _,n in socket.if_nameindex())=={"lo"}
     assert not os.path.exists("/var/run/docker.sock")
 elif mode=="migrate":
@@ -53,8 +54,16 @@ class RealEnvironmentTests(unittest.TestCase):
         wheel=ROOT/"fixtures/environment/fixture_dep-1.0.0-py3-none-any.whl"
         sha=hashlib.sha256(wheel.read_bytes()).hexdigest()
         (self.root/"app/requirements.lock").write_text("fixture-dep==1.0.0 --hash=sha256:"+sha+"\n")
-        (self.root/"app/package.json").write_text(json.dumps({"name":"fixture-app","version":"1.0.0","private":True}))
-        (self.root/"app/package-lock.json").write_text(json.dumps({"name":"fixture-app","version":"1.0.0","lockfileVersion":3,"requires":True,"packages":{"":{"name":"fixture-app","version":"1.0.0"}}}))
+        vendor=self.root/"app/vendor/fixture-node"
+        vendor.mkdir(parents=True)
+        (vendor/"package.json").write_text(json.dumps({"name":"fixture-node","version":"1.0.0","main":"index.js"}))
+        (vendor/"index.js").write_text("module.exports = 42;")
+        package={"name":"fixture-app","version":"1.0.0","private":True,"dependencies":{"fixture-node":"file:vendor/fixture-node"}}
+        (self.root/"app/package.json").write_text(json.dumps(package))
+        (self.root/"app/package-lock.json").write_text(json.dumps({"name":"fixture-app","version":"1.0.0","lockfileVersion":3,"requires":True,
+            "packages":{"":{"name":"fixture-app","version":"1.0.0","dependencies":package["dependencies"]},
+                        "node_modules/fixture-node":{"resolved":"vendor/fixture-node","link":True},
+                        "vendor/fixture-node":{"version":"1.0.0"}}}))
         bundle=res.load_bundle(ROOT/"fixtures/res-v1/service-project")
         def setv(d,k,v):bundle[d][k]["value"]=v
         setv("environment","runtimes",[
@@ -78,7 +87,7 @@ class RealEnvironmentTests(unittest.TestCase):
         setv("policy","writable_paths",["app"])
         project.initialize(self.root,{"bundle":bundle,"sources":{},"locations":[]},apply=True)
         self.grant=sp.parse(json.dumps({"version":1,"image":IMAGE,"runtime":"runc","roles":["implementer"],
-            "files":["app/task.py","app/requirements.lock","app/package.json","app/package-lock.json"],"writable":["app"],
+            "files":["app/task.py","app/requirements.lock","app/package.json","app/package-lock.json","app/vendor/fixture-node/package.json","app/vendor/fixture-node/index.js"],"writable":["app"],
             "seconds":120,"cleanup_seconds":15,"memory_mib":768,"cpu_millicores":1000,"pids":128,"disk_mib":512,"log_mib":4}).encode())
         self.addCleanup(self.recover)
     def recover(self):
@@ -98,6 +107,12 @@ class RealEnvironmentTests(unittest.TestCase):
     def test_quick_no_services(self):
         self.assertEqual(e.plan(self.root,self.grant,"quick")["services"],[])
         self.assertTrue(self.run_env("quick")["clean"])
+    def test_migration_failure_stops_and_cleans(self):
+        task=self.root/"app/task.py"
+        task.write_text(CODE.replace('elif mode=="migrate":','elif mode=="migrate":\n    raise RuntimeError("migration failure fixture")'))
+        self.assertFalse(self.run_env("full")["clean"])
+        task.write_text(CODE)
+        self.assertTrue(self.run_env("full")["clean"])
     def test_wrong_dependency_hash_fails(self):
         (self.root/"app/requirements.lock").write_text("fixture-dep==1.0.0 --hash=sha256:"+"0"*64+"\n")
         self.assertFalse(self.run_env("full")["clean"])

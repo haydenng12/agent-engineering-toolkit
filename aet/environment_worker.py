@@ -76,19 +76,20 @@ def main(raw):
             if manager=="pip":
                 if command([sys.executable,"--version"],capture=True)!="Python "+runtime["runtime_version"]:
                     raise RuntimeError("Python version mismatch")
-                version=command([sys.executable,"-m","pip","--version"],capture=True)
+                version=command([sys.executable,"-I","-m","pip","--version"],capture=True)
                 if not version.startswith("pip "+runtime["manager_version"]+" "):raise RuntimeError("pip version mismatch")
                 venv=base/"venv"
-                command([sys.executable,"-m","venv","--without-pip",str(venv)])
-                command([sys.executable,"-m","pip","--isolated","--python",str(venv),"install","--no-index",
+                command([sys.executable,"-I","-m","venv","--without-pip",str(venv)])
+                command([sys.executable,"-I","-m","pip","--isolated","--python",str(venv),"install","--no-index",
                          "--find-links","/opt/aet/wheels","--only-binary=:all:","--require-hashes","-r",lock.name],cwd,cap=spec["seconds"])
                 env["PATH"]=str(venv/"bin")+":"+env["PATH"]
             elif manager=="npm":
-                if command(["node","--version"],capture=True)!="v"+runtime["runtime_version"] or command(["npm","--version"],capture=True)!=runtime["manager_version"]:
+                npm=["/usr/local/bin/node","/usr/local/lib/node_modules/npm/bin/npm-cli.js"]
+                if command(["/usr/local/bin/node","--version"],capture=True)!="v"+runtime["runtime_version"] or command([*npm,"--version"],capture=True)!=runtime["manager_version"]:
                     raise RuntimeError("Node/npm version mismatch")
                 cache=base/"npm-cache"
                 if Path("/opt/aet/npm-cache").is_dir():shutil.copytree("/opt/aet/npm-cache",cache)
-                command(["npm","ci","--offline","--ignore-scripts","--no-audit","--no-fund","--cache",str(cache)],
+                command([*npm,"ci","--offline","--ignore-scripts","--no-audit","--no-fund","--cache",str(cache)],
                         cwd,cap=spec["seconds"])
             else:raise RuntimeError("Unknown installer")
             if hashlib.sha256(lock.read_bytes()).hexdigest()!=runtime["lockfile_sha256"]:

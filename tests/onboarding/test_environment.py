@@ -85,5 +85,6 @@ class EnvironmentPlanTests(ProjectFixture,unittest.TestCase):
             self.assertTrue(result["clean"])
             self.assertFalse(result["authorized"])
             self.assertEqual(execute.call_args.kwargs["expected_manifest"],spec["manifest_sha256"])
+            self.assertEqual(execute.call_args.kwargs["expected_snapshot"],spec["snapshot_sha256"])
             execute.return_value={"outcome":"failed","cleanup_confirmed":True}
             self.assertFalse(e.run(self.root,self.parent/"state",self.g,"full",spec["plan_sha256"])["clean"])
