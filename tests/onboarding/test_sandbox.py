@@ -1,0 +1,199 @@
+"""Deterministic supervisor and policy tests; real daemon tests live separately."""
+import copy
+import dataclasses
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+from aet import sandbox as sb, sandbox_policy as sp, project
+from aet.harness import Role
+from contracts import res
+
+def grant_dict():
+    return {"version":1,"image":"sha256:"+"a"*64,"runtime":"runc",
+            "roles":["implementer","reviewer","explorer"],"files":["src/main.py","README.md"],
+            "writable":["src"],"seconds":30,"cleanup_seconds":10,"memory_mib":128,
+            "cpu_millicores":500,"pids":32,"disk_mib":32,"log_mib":1}
+
+def parse(data=None):
+    return sp.parse(json.dumps(data if data is not None else grant_dict()).encode())
+
+def inspect_fixture(grant,snapshot,interactive=False):
+    n=(grant.disk_mib*sp.MIB-4*sp.MIB)//(len(grant.writable)+1)
+    opts=f"rw,nosuid,nodev,size={n},uid=65532,gid=65532,mode=0700"
+    return {"Image":grant.image,"Config":{"User":"65532:65532","Entrypoint":[sb.ENTRY],"WorkingDir":"/workspace","OpenStdin":interactive},
+            "HostConfig":{"Privileged":False,"ReadonlyRootfs":True,"NetworkMode":"none","PidMode":"","IpcMode":"private",
+            "CgroupnsMode":"private","Runtime":grant.runtime,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges:true"],
+            "Memory":grant.memory_mib*sp.MIB,"MemorySwap":grant.memory_mib*sp.MIB,"NanoCpus":grant.cpu_millicores*1000000,
+            "PidsLimit":grant.pids,"ShmSize":4*sp.MIB,"LogConfig":{"Type":"none"},"RestartPolicy":{"Name":"no"},
+            "Init":True,"Tmpfs":{path:opts for path in ["/tmp",*("/workspace/"+w for w in grant.writable)]}},
+            "Mounts":[{"Type":"bind","Destination":dest,"RW":False,"Source":str(snapshot),"Propagation":"rprivate"}
+                      for dest in ("/input","/workspace")],"State":{"Running":False,"ExitCode":0,"OOMKilled":False}}
+
+class PolicyTests(unittest.TestCase):
+    def setUp(self):
+        t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup)
+        self.parent=Path(t.name).resolve()
+        self.root=self.parent/"project";self.root.mkdir()
+        (self.root/"src").mkdir()
+        (self.root/"src/main.py").write_bytes(b"print(1)\n")
+        (self.root/"README.md").write_bytes(b"Human\n")
+        project.initialize(self.root,project.discover(self.root),apply=True)
+        self.bundle=project.load(self.root)
+    def test_grant_rejects_invalid_values(self):
+        for k,v in (("version",True),("image","python:latest"),("runtime","host"),("roles",[]),
+                    ("roles",["explorer","explorer"]),("roles",["admin"]),("files",[]),
+                    ("files",["src/main.py","SRC/MAIN.PY"]),("files",["src","src/main.py"]),
+                    ("files",[".env"]),("files",["../outside"]),("files",[".git/config"]),
+                    ("files",["key.pem"]),("files",["src/a,b"]),("writable",[".github"]),
+                    ("writable",["src","src/sub"]),("writable",["missing"]),("seconds",0),
+                    ("cleanup_seconds",True),("memory_mib",32),("cpu_millicores",0),
+                    ("pids",1),("disk_mib",256),("log_mib",0),("extra",True)):
+            d=grant_dict();d[k]=v
+            with self.subTest(k=k,v=v),self.assertRaises(res.ContractError):
+                parse(d)
+        with self.assertRaises(res.ContractError):
+            sp.parse(b"[]")
+    def test_external_grant_and_paths(self):
+        path=self.parent/"grant.json";path.write_text(json.dumps(grant_dict()))
+        self.assertEqual(sp.load(path,self.root),parse())
+        with self.assertRaises(res.ContractError):
+            sp.external_path(self.root/"grant.json",self.root)
+        with self.assertRaises(res.ContractError):
+            sp.external_path(self.parent,self.root)
+    def test_effective_read_only_and_deny(self):
+        g=parse()
+        e=sp.effective(g,self.bundle,Role.EXPLORER)
+        self.assertEqual(e.writable,())
+        for role in (Role.IMPLEMENTER,Role.REVIEWER):
+            with self.assertRaises(res.ContractError):
+                sp.effective(g,self.bundle,role)
+        with self.assertRaises(res.ContractError):
+            sp.effective(g,self.bundle,"explorer")
+        b=copy.deepcopy(self.bundle)
+        b["policy"]["sandbox"].update(status="confirmed",value="vm")
+        with self.assertRaises(res.ContractError):
+            sp.effective(g,b,Role.EXPLORER)
+        b["policy"]["sandbox"]["value"]="hardened-container"
+        b["policy"]["network"].update(status="confirmed",value={"mode":"deny-by-default","allowed_hosts":["example.com"]})
+        with self.assertRaises(res.ContractError):
+            sp.effective(g,b,Role.EXPLORER)
+    def test_confirmed_policy_intersection(self):
+        fixture=Path(__file__).resolve().parents[2]/"fixtures/res-v1/service-project"
+        b=res.load_bundle(fixture)
+        g=dataclasses.replace(parse(),writable=("app/src",),files=("app/src/a.py",))
+        e=sp.effective(g,b,Role.IMPLEMENTER)
+        self.assertEqual(e.writable,("app/src",))
+        self.assertEqual(sp.effective(g,b,Role.REVIEWER).writable,())
+        with self.assertRaises(res.ContractError):
+            sp.effective(parse(),b,Role.IMPLEMENTER)
+        b["policy"]["budgets"]["value"]["command_seconds"]=10
+        self.assertEqual(sp.effective(g,b,Role.IMPLEMENTER).seconds,10)
+        b["policy"]["budgets"]["value"]["memory_mib"]=32
+        with self.assertRaises(res.ContractError):
+            sp.effective(g,b,Role.IMPLEMENTER)
+    def test_snapshot_copies_only_approved(self):
+        (self.root/".env").write_text("secret")
+        (self.root/"src/other.py").write_text("not included")
+        g=parse()
+        dest=self.parent/"snapshot"
+        result=sp.snapshot(self.root,g,dest)
+        self.assertEqual({f["path"] for f in result["files"]},set(g.files))
+        self.assertFalse((dest/".env").exists())
+        self.assertFalse((dest/"src/other.py").exists())
+        self.assertEqual((dest/"src/main.py").read_bytes(),b"print(1)\n")
+        sb.remove_snapshot(dest)
+        with patch.object(sp,"MAX_SOURCE",1),self.assertRaises(res.ContractError):
+            sp.snapshot(self.root,g,dest)
+        sb.remove_snapshot(dest)
+    def test_args_and_effective_inspection(self):
+        g=parse();dest=self.parent/"snapshot"
+        args=sb.create_args("aet-fixture",g,dest,["python","-c","print(1)"],True)
+        for flag in ("--network=none","--pull=never","--read-only","--cap-drop=ALL","--interactive","--log-driver=none"):
+            self.assertIn(flag,args)
+        self.assertNotIn("--privileged",args)
+        self.assertEqual(args[-3:],["python","-c","print(1)"])
+        sb.assert_config(inspect_fixture(g,dest,True),g,dest,True)
+        for key,value in (("Privileged",True),("NetworkMode","host"),("Memory",0),("CapAdd",["SYS_ADMIN"]),
+                          ("ReadonlyRootfs",False),("Devices",[{}]),("Tmpfs",{})):
+            d=inspect_fixture(g,dest);d["HostConfig"][key]=value
+            with self.assertRaises(res.ContractError):
+                sb.assert_config(d,g,dest)
+        d=inspect_fixture(g,dest);d["Mounts"][0]["RW"]=True
+        with self.assertRaises(res.ContractError):
+            sb.assert_config(d,g,dest)
+        d=inspect_fixture(g,dest);d["HostConfig"]["Tmpfs"]["/tmp"]="rw,size=1"
+        with self.assertRaises(res.ContractError):
+            sb.assert_config(d,g,dest)
+        d=inspect_fixture(g,dest);d["Config"]["Entrypoint"]=["sh"]
+        with self.assertRaises(res.ContractError):
+            sb.assert_config(d,g,dest)
+        for argv in ([],["--flag"],[1],["python",""],"python"):
+            with self.assertRaises(res.ContractError):
+                sb.command(argv)
+
+@unittest.skipUnless(sys.platform=="linux","Linux supervisor only")
+class LinuxTests(PolicyTests):
+    def test_transport_and_bounds(self):
+        d=sb.Duplex()
+        for bad in (None,b"",b"a"*65537):
+            with self.assertRaises(res.ContractError):
+                d.send(bad)
+        d.send(b"hello\n");d.close_input()
+        with self.assertRaises(res.ContractError):
+            d.send(b"a")
+        with self.assertRaises(res.ContractError):
+            d.receive(2)
+        p=subprocess.Popen([sys.executable,"-c","import sys; print(sys.stdin.readline().strip()); print('not protocol',file=sys.stderr)"],
+                           stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        try:
+            status,count=sb.drain(p,time.monotonic()+5,1024,lambda:False,d)
+            self.assertEqual(status,"exited")
+            self.assertEqual(d.receive(),b"hello\n")
+            self.assertGreater(count,6)
+        finally:
+            p.kill() if p.poll() is None else None
+            p.wait()
+            for stream in (p.stdin,p.stdout,p.stderr):stream.close()
+        for code,limit,cancel,expected in (("print('a'*5000)",100,False,"output_limit"),
+                ("import time;time.sleep(3)",100,True,"cancelled"),
+                ("import time;time.sleep(3)",100,False,"timed_out")):
+            with subprocess.Popen([sys.executable,"-c",code],stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
+                self.assertEqual(sb.drain(p,time.monotonic()+0.4,limit,lambda:cancel)[0],expected)
+                if p.poll() is None:p.kill()
+        q=sb.Duplex()
+        for _ in range(16):q.send(b"a")
+        with self.assertRaises(res.ContractError):q.send(b"a")
+    def test_supervisor_mock_daemon_and_recovery(self):
+        state=self.parent/"state"
+        class Fake:
+            def __init__(self,state):self.name=None
+            def info(self,g,timeout=15):self.g=g;return {"image":g.image}
+            def require(self,args,timeout=15):
+                self.name=args[args.index("--name")+1]
+                self.snapshot=state/self.name/"source"
+                return b"id"
+            def inspect(self,name,timeout=10):return inspect_fixture(self.g,self.snapshot)
+            def start(self,name,interactive=False):
+                return subprocess.Popen([sys.executable,"-c","print('fixture')"],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            def cleanup(self,name,seconds):return True
+        record=sb.execute(self.root,state,parse(),Role.EXPLORER,["python"],docker_factory=Fake)
+        self.assertEqual(record["outcome"],"completed")
+        self.assertTrue(record["cleanup_confirmed"])
+        self.assertFalse(record["authorized"])
+        self.assertFalse((state/record["name"]/"source").exists())
+        self.assertEqual(sb.recover(self.root,state,docker_factory=Fake)["runs"],[])
+        class Unclean(Fake):
+            def cleanup(self,name,seconds):return False
+        record=sb.execute(self.root,state,parse(),Role.EXPLORER,["python"],docker_factory=Unclean)
+        self.assertEqual(record["state"],"cleanup_pending")
+        self.assertFalse(record["cleanup_confirmed"])
+        self.assertTrue(sb.recover(self.root,state,docker_factory=Fake)["runs"])
+        result=sb.recover(self.root,state,apply=True,docker_factory=Fake)
+        self.assertEqual(result["runs"][0]["state"],"closed")
+        self.assertFalse((state/record["name"]/"source").exists())

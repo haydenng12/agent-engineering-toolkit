@@ -141,7 +141,9 @@ def effective(grant,bundle,role):
         values[field]=min(getattr(grant,field),b[requested]) if b else getattr(grant,field)
     if b:
         values["seconds"]=min(values["seconds"],b["run_seconds"])
-    if values["disk_mib"]<len(writable)+8 or values["disk_mib"]>values["memory_mib"] or values["cleanup_seconds"]<5:
+    if (values["disk_mib"]<len(writable)+8 or values["disk_mib"]>values["memory_mib"] or
+            values["cleanup_seconds"]<5 or values["pids"]<8 or values["memory_mib"]<64 or
+            values["cpu_millicores"]<100 or values["log_mib"]<1):
         raise res.ContractError("Effective resource budget unsupported")
     from dataclasses import replace
     return replace(grant,writable=writable,**values)
