@@ -45,7 +45,7 @@ def validate_route(route):
     return str(ip),port,u.path
 
 async def local_call(route,text,deadline):
-    """Reuse asyncio TCP streams for a fixed HTTP/1.1 request, no redirects.
+    """Use a fixed HTTP/1.1 request through the standard HTTP client, no redirects.
 
     HTTP parsing is delegated to the standard library in the blocking worker;
     the fixture endpoint is trusted, so it must obey response deadlines.
@@ -77,7 +77,7 @@ async def local_call(route,text,deadline):
         finally:conn.close()
     try:
         return await asyncio.wait_for(asyncio.to_thread(call),max(0.001,deadline-time.monotonic()))
-    except (OSError,ValueError,TimeoutError) as exc:
+    except (OSError,ValueError,TimeoutError,http.client.HTTPException) as exc:
         raise ContractError("Service call failed or timed out") from exc
 
 class Broker:

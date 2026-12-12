@@ -56,7 +56,8 @@ def validate_changes(doc,grant,baseline):
 
 def stage(root,state_path,grant,name,*,approved_digest=None,apply=False):
     root=project.root_path(root)
-    grant=sp.effective(sp.validate_grant(grant),project.load(root),Role.IMPLEMENTER)
+    bundle=project.load(root)
+    grant=sp.effective(sp.validate_grant(grant),bundle,Role.IMPLEMENTER)
     state=sb.init_state(root,state_path)
     if not isinstance(name,str) or not re.fullmatch(r"aet-[a-f0-9]{32}",name):
         raise res.ContractError("Invalid run identity")
@@ -68,6 +69,7 @@ def stage(root,state_path,grant,name,*,approved_digest=None,apply=False):
         if (record.get("name")!=name or record.get("state")!="closed" or record.get("cleanup_confirmed") is not True
                 or record.get("outcome")!="completed" or record.get("role")!="implementer"
                 or record.get("project_root")!=str(root)
+                or record.get("policy_sha256")!="sha256:"+project.digest(project.json_bytes(bundle["policy"]))
                 or record.get("grant_sha256")!="sha256:"+project.digest(project.json_bytes(asdict(grant)))):
             raise res.ContractError("Run not eligible or effective grant/project changed")
         raw=project.read_bytes(run,"proposal.json",2*MAX_EXPORT)

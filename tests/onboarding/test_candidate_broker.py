@@ -45,7 +45,8 @@ class CandidateTests(ProjectFixture,unittest.TestCase):
         doc={"version":1,"base_snapshot":baseline["sha256"],"changes":[entry],"authorized":False,"provenance":"untrusted"}
         raw=project.json_bytes(doc);digest="sha256:"+project.digest(raw)
         record={"name":name,"state":"closed","cleanup_confirmed":True,"outcome":"completed","role":"implementer",
-                "project_root":str(self.root),"snapshot":baseline["sha256"],"proposal_sha256":digest,
+                "project_root":str(self.root),"policy_sha256":"sha256:"+project.digest(project.json_bytes(bundle["policy"])),
+                "snapshot":baseline["sha256"],"proposal_sha256":digest,
                 "grant_sha256":"sha256:"+project.digest(project.json_bytes(asdict(g)))}
         sb.save(run/"run.json",record);sb.save(run/"proposal.json",doc)
         with patch("aet.sandbox_apply.project.load",return_value=bundle):
@@ -83,3 +84,33 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
                     "http://127.0.0.1:8080/echo?secret=1","http://127.0.0.1:8080/../echo","http://127.0.0.1:bad/echo"):
             with self.assertRaises(res.ContractError):br.validate_route(replace(route,endpoint=url))
         with self.assertRaises(res.ContractError):br.validate_route(replace(route,kind="provider"))
+
+    async def test_real_http_validation(self):
+        from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+        import threading,time
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                mode=self.path
+                payload=b'{"text":"ok"}'
+                if mode=="/invalid":payload=b"not JSON"
+                if mode=="/wrong":payload=b'{"extra":1}'
+                if mode=="/empty":payload=b'{"text":""}'
+                self.send_response(302 if mode=="/redirect" else 200)
+                self.send_header("Content-Type","text/plain" if mode=="/type" else "application/json")
+                if mode!="/missing":
+                    self.send_header("Content-Length",str(999999 if mode=="/large" else len(payload)+5 if mode=="/short" else len(payload)))
+                if mode=="/chunk":self.send_header("Transfer-Encoding","chunked")
+                self.end_headers()
+                self.wfile.write(payload)
+            def log_message(self,*args):pass
+        server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        try:
+            route=br.Route("echo",f"http://127.0.0.1:{server.server_port}/ok",2,1024,3)
+            self.assertEqual(await br.local_call(route,"hello",time.monotonic()+3),{"text":"ok"})
+            for name in ("invalid","wrong","empty","redirect","type","missing","large","short","chunk"):
+                with self.assertRaises(res.ContractError):
+                    await br.local_call(replace(route,endpoint=f"http://127.0.0.1:{server.server_port}/{name}"),"hello",time.monotonic()+3)
+            with self.assertRaises(res.ContractError):await br.local_call(route,"hello",time.monotonic()-1)
+        finally:server.shutdown();server.server_close();thread.join(timeout=5)

@@ -397,7 +397,8 @@ def drain(proc,deadline,limit,cancelled,channel=None,capture=None):
 def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False):
     root=project.root_path(root)
     argv=command(argv)
-    grant=policy.effective(policy.validate_grant(grant),project.load(root),role)
+    bundle=project.load(root)
+    grant=policy.effective(policy.validate_grant(grant),bundle,role)
     if export and (role is not Role.IMPLEMENTER or not grant.writable or channel is not None):
         raise res.ContractError("Export requires offline writable implementation workload")
     state=init_state(root,state_path)
@@ -405,7 +406,7 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
     name="aet-"+uuid.uuid4().hex
     run=state/name
     record={"version":1,"name":name,"state":"preparing","role":role.value,
-            "outcome":"blocked","cleanup_confirmed":False,"exit_code":None,"project_root":str(root),
+            "outcome":"blocked","cleanup_confirmed":False,"exit_code":None,"project_root":str(root),"policy_sha256":"sha256:"+project.digest(project.json_bytes(bundle["policy"])),
             "output_bytes":0,"authorized":False}
     journal=run/"run.json"
     snapshot=run/"source"

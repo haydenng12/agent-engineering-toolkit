@@ -29,4 +29,12 @@ jobs:
           docker pull python:3.12-slim
           docker image inspect python:3.12-slim --format '{{.Id}} {{json .RepoDigests}}'
           echo "AET_SANDBOX_TEST_IMAGE=$(docker image inspect python:3.12-slim --format '{{.Id}}')" >> "$GITHUB_ENV"
-      - run: python -m unittest discover -s tests/sandbox_real -v
+      - name: Targeted sandbox unit coverage
+        run: python -m coverage run --branch --include="aet/sandbox*,aet/service_broker.py" -m unittest discover -s tests/onboarding -p 'test_sandbox*.py' -v
+      - name: Candidate and broker coverage
+        run: python -m coverage run --append --branch --include="aet/sandbox*,aet/service_broker.py" -m unittest discover -s tests/onboarding -p test_candidate_broker.py -v
+      - name: Real Docker coverage
+        run: python -m coverage run --append --branch --include="aet/sandbox*,aet/service_broker.py" -m unittest discover -s tests/sandbox_real -v
+      - run: python -m coverage report -m
+      - run: python -m coverage json -o coverage-sandbox.json
+      - run: python tests/sandbox_real/check_coverage.py
