@@ -1,0 +1,58 @@
+{
+  "scripts": [
+    {
+      "names": [
+        "lint"
+      ],
+      "quick": true,
+      "timeout": 300
+    },
+    {
+      "names": [
+        "format:check",
+        "check:format"
+      ],
+      "quick": true,
+      "timeout": 300
+    },
+    {
+      "names": [
+        "typecheck",
+        "type-check",
+        "check:types"
+      ],
+      "quick": true,
+      "timeout": 300
+    },
+    {
+      "names": [
+        "test:unit",
+        "test"
+      ],
+      "quick": true,
+      "timeout": 300
+    },
+    {
+      "names": [
+        "test:integration"
+      ],
+      "quick": false,
+      "timeout": 900
+    },
+    {
+      "names": [
+        "test:e2e",
+        "e2e"
+      ],
+      "quick": false,
+      "timeout": 900
+    },
+    {
+      "names": [
+        "build"
+      ],
+      "quick": false,
+      "timeout": 600
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "checks": [
+    {
+      "name": "ruff",
+      "argv": [
+        "@python",
+        "-m",
+        "ruff",
+        "check",
+        "."
+      ],
+      "quick": true,
+      "files": [
+        "ruff.toml",
+        ".ruff.toml"
+      ],
+      "dependency": "ruff"
+    },
+    {
+      "name": "mypy",
+      "argv": [
+        "@python",
+        "-m",
+        "mypy",
+        "."
+      ],
+      "quick": true,
+      "files": [
+        "mypy.ini",
+        ".mypy.ini"
+      ],
+      "dependency": "mypy"
+    },
+    {
+      "name": "pytest",
+      "argv": [
+        "@python",
+        "-m",
+        "pytest"
+      ],
+      "quick": true,
+      "files": [
+        "pytest.ini"
+      ],
+      "dependency": "pytest",
+      "timeout": 600
+    },
+    {
+      "name": "pyright",
+      "argv": [
+        "pyright"
+      ],
+      "quick": true,
+      "files": [
+        "pyrightconfig.json"
+      ],
+      "dependency": "pyright"
+    }
+  ]
+}
