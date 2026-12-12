@@ -2,17 +2,18 @@ name: Wheel hash candidates
 on:
   workflow_dispatch:
   push:
-    paths:
-      - requirements-runtime.txt
-      - requirements-build.txt
-      - tools/collect_wheel_hashes.py
-      - .github/workflows/wheel-hash-candidates.yml
+    branches: ['wheel-lock-review/**']
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   collect:
+    if: github.event.repository.private == false
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python: ['3.10', '3.11', '3.12', '3.13']

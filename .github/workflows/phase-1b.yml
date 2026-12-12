@@ -1,21 +1,22 @@
-name: Phase 1B compatibility
+name: AET onboarding and compatibility
 on:
   pull_request:
-    branches: [main]
   push:
   workflow_dispatch:
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   onboarding:
+    if: github.event.repository.private == false
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ['3.10', '3.11', '3.12', '3.13']
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        python: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))) && '["3.10","3.11","3.12","3.13"]' || '["3.12"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -33,6 +34,15 @@ jobs:
       - run: python -m coverage report -m
       - run: python -m coverage json -o coverage-onboarding.json
       - run: python tests/onboarding/check_coverage.py
+      - name: RES contracts on certification matrix
+        if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/')))
+        run: python -m coverage run --branch --include=contracts/res.py -m unittest discover -s tests/contracts -v
+      - name: Collect RES coverage on certification matrix
+        if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/')))
+        run: python -m coverage json -o coverage-contracts.json
+      - name: Enforce RES coverage on certification matrix
+        if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/')))
+        run: python tests/contracts/check_coverage.py
       - name: Verify installed CLI from outside checkout
         run: aet compatibility
         working-directory: ${{ runner.temp }}
@@ -40,23 +50,12 @@ jobs:
         run: python -m contracts.res --help
         working-directory: ${{ runner.temp }}
   node:
+    if: github.event.repository.private == false && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))))
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        tier: [minimum, upper]
-        node: ['22.11.0', '22.14.0', '24.11.1']
-        include:
-          - tier: minimum
-            npm: '10.9.2'
-            pnpm: '9.15.9'
-            classic: '1.22.19'
-            modern: '4.6.0'
-          - tier: upper
-            npm: '11.6.2'
-            pnpm: '10.11.0'
-            classic: '1.22.22'
-            modern: '4.9.2'
+      max-parallel: 3
+      matrix: >-
+        ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))) && '{"include":[{"os":"ubuntu-latest","node":"22.11.0","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"ubuntu-latest","node":"22.11.0","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"ubuntu-latest","node":"22.14.0","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"ubuntu-latest","node":"22.14.0","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"ubuntu-latest","node":"24.11.1","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"ubuntu-latest","node":"24.11.1","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"windows-latest","node":"22.11.0","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"windows-latest","node":"22.11.0","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"windows-latest","node":"22.14.0","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"windows-latest","node":"22.14.0","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"windows-latest","node":"24.11.1","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"windows-latest","node":"24.11.1","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"macos-latest","node":"22.11.0","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"macos-latest","node":"22.11.0","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"macos-latest","node":"22.14.0","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"macos-latest","node":"22.14.0","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"macos-latest","node":"24.11.1","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"macos-latest","node":"24.11.1","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"}]}' || '{"include":[{"os":"ubuntu-latest","node":"22.14.0","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"}]}') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -77,11 +76,13 @@ jobs:
       - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager yarn-classic --version ${{ matrix.classic }}
       - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager yarn-modern --version ${{ matrix.modern }}
   python-managers:
+    if: github.event.repository.private == false && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))))
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ['3.10', '3.11', '3.12', '3.13']
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        python: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))) && '["3.10","3.11","3.12","3.13"]' || '["3.12"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
