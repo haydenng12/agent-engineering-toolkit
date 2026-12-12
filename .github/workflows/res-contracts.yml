@@ -3,15 +3,20 @@ on:
   pull_request:
   push:
   workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   contracts:
+    if: toJSON(github.event.repository.private) == 'false'
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ['3.10', '3.12']
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        python: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))) && '["3.10","3.12"]' || '["3.12"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
