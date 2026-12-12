@@ -129,7 +129,8 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual([c["id"] for c in result["checks"]],["unit"])
         self.assertEqual(result["runtimes"][0]["install"]["cwd"],"app")
     def test_adapter_exact_versions_and_lockfiles(self):
-        for kind,family in adapters.MATRIX.items():
+        for kind in ("node","python"):
+            family=adapters.MATRIX[kind]
             for manager,entry in family["managers"].items():
                 for version in entry["versions"]:
                     name="yarn" if manager.startswith("yarn-") else manager
@@ -196,3 +197,87 @@ class ProjectTests(unittest.TestCase):
         result=cli.verify_plan(self.root,"full")
         self.assertFalse(result["ready_for_planning"])
         self.assertTrue(any("not in compatibility" in b for b in result["blockers"]))
+
+    def test_more_adapter_rejections_and_node_entrypoint(self):
+        runtime={"id":"x","kind":"node","version":"22.14.0","package_manager":None}
+        with self.assertRaisesRegex(res.ContractError,"must be declared"):
+            adapters.resolve(runtime)
+        runtime["kind"]="other"
+        with self.assertRaisesRegex(res.ContractError,"Unsupported runtime"):
+            adapters.resolve(runtime)
+        runtime["kind"]="node";runtime["version"]="22"
+        with self.assertRaisesRegex(res.ContractError,"non-exact"):
+            adapters.resolve(runtime)
+        with self.assertRaisesRegex(res.ContractError,"Unknown Node manager"):
+            adapters.node_invocation("unknown","node",self.root,[])
+        with self.assertRaisesRegex(res.ContractError,"not found"):
+            adapters.node_invocation("npm","node",self.root,[])
+        self.write("npm/bin/npm-cli.js","// test fixture")
+        self.assertEqual(adapters.node_invocation("npm","node",self.root,["run","good"]),
+                         ["node",str(self.root/"npm/bin/npm-cli.js"),"run","good"])
+    def test_invalid_root_read_and_baseline(self):
+        with self.assertRaises(OSError):
+            project.root_path(self.root/"missing")
+        self.write("file","x")
+        with self.assertRaises(res.ContractError):
+            project.root_path(self.root/"file")
+        with self.assertRaises(res.ContractError):
+            project.read_bytes(self.root,"missing")
+        with self.assertRaises(res.ContractError):
+            project.read_bytes(self.root,"file",0)
+        with self.assertRaises(res.ContractError):
+            project.discover(self.root,["."]*33)
+        self.write("package.json","[]")
+        with self.assertRaises(res.ContractError):
+            project.discover(self.root)
+        self.write("package.json","{}")
+        project.initialize(self.root,project.discover(self.root),apply=True)
+        baseline=self.root/".engineering/discovery.json"
+        for bad in ("[]",'{"locations":[],"sources":{"../escape":"bad"}}','{"locations":[1],"sources":{}}'):
+            baseline.write_text(bad,encoding="utf-8")
+            with self.assertRaises(res.ContractError):
+                project.drift(self.root)
+        baseline.unlink()
+        self.assertEqual(project.drift(self.root)["changes"][0]["status"],"baseline_missing")
+        with self.assertRaises(res.ContractError):
+            project.acknowledge_drift(self.root,"Reviewed")
+    def test_python_and_service_discovery_hints(self):
+        self.write("pyproject.toml","[project]")
+        self.write("uv.lock","version=1")
+        self.write("compose.yaml","services: {}")
+        result=project.discover(self.root)
+        self.assertEqual({h["kind"] for h in result["hints"]},{"python","service-config"})
+        self.assertEqual(result["bundle"]["environment"]["runtimes"]["status"],"unknown")
+        self.write("package.json",'{"packageManager":"npm@10.9.2"}')
+        self.write(".nvmrc","22.14.0")
+        self.write("package-lock.json","{}")
+        self.write("yarn.lock","")
+        self.assertEqual(project.discover(self.root)["bundle"]["environment"]["runtimes"]["status"],"unknown")
+    def test_cli_write_modes_and_errors(self):
+        def call(*args):
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                result=cli.main(["--project",str(self.root),*args])
+            return result,out.getvalue()
+        self.node()
+        self.assertEqual(call("discover","--location","app")[0],0)
+        self.assertEqual(call("onboard","--location","app","--apply")[0],0)
+        self.assertEqual(call("set-field","project","maintainers","--status","confirmed","--source","Maintainer","--value-json",'["owner"]',"--apply")[0],0)
+        self.assertEqual(call("docs","sync","--apply")[0],0)
+        self.write("app/package.json","{}")
+        self.assertEqual(call("drift")[0],1)
+        self.assertEqual(call("drift","--apply")[0],2)
+        self.assertEqual(call("drift","--acknowledge","Reviewed","--apply")[0],0)
+        self.assertEqual(call("init","--apply")[0],2)
+    def test_missing_cwd_and_lock_block_plan(self):
+        source=Path(__file__).resolve().parents[2]/"fixtures/res-v1/service-project"
+        bundle=res.load_bundle(source)
+        proposal={"bundle":bundle,"sources":{},"locations":[]}
+        project.initialize(self.root,proposal,apply=True)
+        result=cli.verify_plan(self.root,"full")
+        self.assertFalse(result["ready_for_planning"])
+        self.assertTrue(any("working directory" in b for b in result["blockers"]))
+        self.assertTrue(any("Missing regular file" in b for b in result["blockers"]))
+    def test_atomic_destination_not_regular(self):
+        target=self.root/"folder";target.mkdir()
+        with self.assertRaises(res.ContractError):
+            project.atomic_write(target,b"new")

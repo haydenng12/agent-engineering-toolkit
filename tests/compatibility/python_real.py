@@ -24,6 +24,7 @@ def main():
     version={"pip":"25.1.1","uv":"0.7.22","poetry":"2.1.3"}[args.manager]
     python_version=".".join(map(str,sys.version_info[:3]))
     lock={"pip":"requirements.txt","uv":"uv.lock","poetry":"poetry.lock"}[args.manager]
+    print("Actual Python runtime:",python_version,flush=True)
     plan=resolve({"id":"python","kind":"python","version":python_version,
                   "package_manager":{"name":args.manager,"version":version,"lockfile":lock}})
     env=dict(os.environ,PIP_DISABLE_PIP_VERSION_CHECK="1",PIP_NO_INDEX="1",UV_OFFLINE="1",

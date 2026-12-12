@@ -58,7 +58,11 @@ def check_manager(key,version,node,modules,base):
                    "pnpm":["install","--no-frozen-lockfile","--ignore-scripts","--offline"],
                    "yarn-classic":["install","--ignore-scripts","--offline","--non-interactive"],
                    "yarn-modern":["install","--mode=skip-build"]}[key]
+        if key=="yarn-modern":
+            env["YARN_ENABLE_IMMUTABLE_INSTALLS"]="false"
         call(bootstrap,root)
+        if key=="yarn-modern":
+            env["YARN_ENABLE_IMMUTABLE_INSTALLS"]="true"
         lock=root/entry["lockfiles"][0]
         assert lock.is_file(),f"missing {lock.name}"
         before=hashlib.sha256(lock.read_bytes()).hexdigest()
