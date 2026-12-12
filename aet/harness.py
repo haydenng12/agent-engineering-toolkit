@@ -10,6 +10,7 @@ from contracts.res import ContractError
 class Role(str, Enum):
     IMPLEMENTER = "implementer"
     REVIEWER = "reviewer"
+    EXPLORER = "explorer"
 
 
 class Outcome(str, Enum):
@@ -97,7 +98,7 @@ def validate_request(request: Request, capability: Capabilities):
         raise ContractError("Invalid harness budget")
     required=(capability.external_sandbox,capability.fresh_sessions,capability.cancellation,
               capability.usage_reporting,capability.structured_results)
-    if any(v is not True for v in required) or (request.role is Role.REVIEWER and capability.readonly_workspace is not True):
+    if any(v is not True for v in required) or (request.role in (Role.REVIEWER, Role.EXPLORER) and capability.readonly_workspace is not True):
         raise ContractError("Harness does not declare mandatory capability")
     # Self-declared capabilities are necessary, never sufficient authorization.
     return request

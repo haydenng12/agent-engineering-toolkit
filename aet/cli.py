@@ -53,6 +53,10 @@ def main(argv=None):
         p.add_argument("--location",action="append",default=None,help="Explicit repository-relative config directory")
         if name!="discover":
             p.add_argument("--apply",action="store_true")
+    exploration=sub.add_parser("explore",help="Optional agent-led onboarding handoff")
+    exploration.add_argument("operation",choices=["plan","import"])
+    exploration.add_argument("--result",type=Path)
+    exploration.add_argument("--apply",action="store_true")
     sub.add_parser("validate")
     recovery=sub.add_parser("recover")
     recovery.add_argument("--apply",action="store_true")
@@ -78,6 +82,10 @@ def main(argv=None):
     field.add_argument("--reason")
     field.add_argument("--apply",action="store_true")
     sub.add_parser("compatibility")
+    harness=sub.add_parser("harness")
+    harness.add_argument("operation",choices=["list","plan"])
+    harness.add_argument("--profiles",type=Path,required=True,help="Explicit operator-owned file outside the project")
+    harness.add_argument("--role",choices=["implementer","reviewer"],default="implementer")
     verify=sub.add_parser("verify")
     mode=verify.add_mutually_exclusive_group()
     mode.add_argument("--quick",action="store_const",const="quick",dest="mode")
@@ -89,6 +97,23 @@ def main(argv=None):
         root=args.project
         if args.action=="compatibility":
             result=adapters.MATRIX
+        elif args.action=="harness":
+            from .harness_registry import Registry, load_profiles
+            from .harness_contract import Mode
+            from .harness import Role
+            registry=Registry(load_profiles(args.profiles,root))
+            result={"profiles":registry.describe(),"authorized":False,"execution":"disabled until supervisor and live adapters"}
+            if args.operation=="plan":
+                bundle=project.load(root)
+                record=bundle["review"][args.role]
+                if record["status"]!="confirmed":
+                    raise res.ContractError("Harness role declaration not confirmed")
+                selection=record["value"]
+                if "profile" not in selection:
+                    raise res.ContractError("Legacy adapter declaration; set a logical harness profile explicitly")
+                profile=registry.select(selection["profile"],Role(args.role),selection["model"],Mode.MANAGED)
+                result.update(profile=profile.name,adapter=profile.adapter,model=selection["model"],
+                              ready_for_planning=False,blockers=["No live adapter or trusted sandbox"])
         elif args.action in ("init","onboard","discover"):
             if args.action=="init":
                 proposal=project.discover(root,["."])
@@ -99,6 +124,16 @@ def main(argv=None):
             result=proposal if args.action=="discover" else {
                 **project.initialize(root,proposal,apply=args.apply),
                 "hints":proposal["hints"],"authorized":False}
+        elif args.action=="explore":
+            from . import exploration
+            if args.operation=="plan":
+                if args.result is not None or args.apply:
+                    raise res.ContractError("Explore plan is read-only")
+                result=exploration.plan(root)
+            else:
+                if args.result is None:
+                    raise res.ContractError("Explore import requires --result")
+                result=exploration.import_result(root,exploration.load_result(args.result),apply=args.apply)
         elif args.action=="recover":
             result=transactions.recover(root,apply=args.apply)
         elif args.action=="configure":

@@ -58,3 +58,11 @@ The review.approval_mode record requests one of supervised, selective, autonomou
 - autonomous: no per-task human approval for operations already authorized by external policy. Out-of-scope operations block rather than self-escalate; a separate approval may expand scope in a future run.
 
 All modes retain sandbox enforcement, bounded revisions, protected tests, independent reviewer, trusted signed evidence, exact snapshot binding, cleanup and auditable controller decision. A fresh review cannot be disabled by the implementation agent. Elevated-risk classification and allowable merge/release destinations are externally controlled; changes to trust roots, protected gates or effective permissions require separate authorized policy change, never self-approval. GitHub branch protections still apply; no bypass. Cryptographic evidence signing is automated machine attestation, unrelated to whether a person approves the patch. Phase 1A validates the requested mode only and implements no merge or release authorization.
+
+### Harness profiles (compatible RES v1 extension)
+
+The implementer/reviewer selection record accepts exactly one of `adapter` (legacy identifier) or `profile` (logical operator-owned harness profile), plus `model`. Existing records remain valid but managed harness planning requires an explicit profile; no implicit migration of provider names. Profile registry and versioned contract are described in [harness integration](../architecture/harness-contract.md).
+
+### Optional agent-assisted onboarding
+
+For an existing codebase, a user may explicitly request an exploratory agent to inspect source, configs, tests and docs. Exploration is an additional answer producer, not a replacement for bounded discovery, questionnaire, existing manifests, or ordinary manifest-driven workflows. It must return standard RES records with evidence and leave unestablished fields unknown. Import validates the entire existing RES bundle and uses the existing questionnaire transaction and generated README. Agent proposals remain inferred; existing records and authority declarations are not silently replaced. See [agent-assisted onboarding](agent-assisted-onboarding.md).

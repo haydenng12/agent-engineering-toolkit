@@ -13,9 +13,11 @@ def questions(bundle):
             for v in (bundle[d][k],) if v["status"] not in ("confirmed","not_applicable")]
 
 
-def apply_answers(root, answers, *, apply=False):
+def apply_answers(root, answers, *, apply=False, precondition=None):
     root=project.root_path(root)
     original=project.load(root)
+    if precondition is not None:
+        precondition(original)
     bundle=copy.deepcopy(original)
     if not isinstance(answers,list) or len(answers)>100:
         raise res.ContractError("Expected a list of up to 100 answer records")
@@ -42,6 +44,8 @@ def apply_answers(root, answers, *, apply=False):
         with project.edit_lock(root):
             if project.load(root)!=original:
                 raise res.ContractError("Manifest changed since questionnaire")
+            if precondition is not None:
+                precondition(original)
             transactions.commit_locked(root,entries)
     return {"applied":bool(apply and entries),"changed":sorted(entries),
             "remaining":questions(bundle),"readiness":res.readiness(bundle,"verify"),"authorized":False}

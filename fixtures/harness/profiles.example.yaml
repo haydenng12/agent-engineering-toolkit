@@ -1,0 +1,16 @@
+version: 1
+profiles:
+  primary-coding:
+    adapter: acp
+    models: [example-model]
+    auth: provider-login
+    credential_ref: null
+    roles: [implementer]
+    mode: managed
+  independent-review:
+    adapter: acp
+    models: [example-review-model]
+    auth: broker
+    credential_ref: review-provider
+    roles: [reviewer]
+    mode: managed
