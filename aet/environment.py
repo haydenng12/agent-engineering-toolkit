@@ -53,9 +53,8 @@ def plan(root,grant,mode):
     checks=[c for c in confirmed(bundle,"verification","checks") if mode in c["profiles"]]
     if not checks:raise res.ContractError("No checks selected")
     if env["secrets"]:raise res.ContractError("External secret injection is not supported")
-    if project.drift(root)["changes"]:
-        if any(c["path"]!="README.md" for c in project.drift(root)["changes"]):
-            raise res.ContractError("Reconcile discovery drift before provisioning")
+    if any(c["path"]!="README.md" for c in project.drift(root)["changes"]):
+        raise res.ContractError("Reconcile discovery drift before provisioning")
     selected={sid for c in checks for sid in c["service_ids"]}
     if mode=="full":selected.update(s["id"] for s in env["services"])
     allowed_env=set(confirmed(bundle,"policy","environment_allowlist"))
@@ -127,7 +126,7 @@ def run(root,state,grant,mode,approved_digest):
     argv=["/usr/local/bin/python","-I","-S","-c",
           "import base64,sys;exec(compile(base64.b64decode(''.join(sys.argv[1:])), '<aet-environment>', 'exec'))"]
     argv.extend(payload[i:i+4000] for i in range(0,len(payload),4000))
-    outcome=sandbox.execute(root,state,grant,Role.IMPLEMENTER,argv)
+    outcome=sandbox.execute(root,state,grant,Role.IMPLEMENTER,argv,expected_manifest=spec["manifest_sha256"],expected_grant=spec["grant_sha256"])
     return {"plan_sha256":approved_digest,"workload":outcome,
             "clean":outcome["outcome"]=="completed" and outcome["cleanup_confirmed"],
             "authorized":False,"evidence":"candidate-owned checks; not protected verification"}

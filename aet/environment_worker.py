@@ -12,6 +12,7 @@ import secrets
 import shutil
 import signal
 import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import threading
@@ -118,7 +119,7 @@ def main(raw):
                 bind(s,"connection-url",f"redis://:{password}@127.0.0.1:{port}/0")
             elif kind=="sqlite":
                 db=service/"test.sqlite"
-                with sqlite3.connect(db) as conn:
+                with closing(sqlite3.connect(db)) as conn:
                     if conn.execute("SELECT 1").fetchone()!=(1,):raise RuntimeError("SQLite readiness")
                 bind(s,"database-path",str(db))
             elif kind=="http-mock":

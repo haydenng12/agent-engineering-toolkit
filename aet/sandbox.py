@@ -394,11 +394,15 @@ def drain(proc,deadline,limit,cancelled,channel=None,capture=None):
                     except queue.Full:
                         return "transport_backpressure",count
 
-def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False):
+def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False,expected_manifest=None,expected_grant=None):
     root=project.root_path(root)
     argv=command(argv)
     bundle=project.load(root)
     grant=policy.effective(policy.validate_grant(grant),bundle,role)
+    if expected_manifest is not None and expected_manifest!="sha256:"+project.digest(project.json_bytes(bundle)):
+        raise res.ContractError("Manifest changed after environment approval")
+    if expected_grant is not None and expected_grant!="sha256:"+project.digest(project.json_bytes(asdict(grant))):
+        raise res.ContractError("Grant changed after environment approval")
     if export and (role is not Role.IMPLEMENTER or not grant.writable or channel is not None):
         raise res.ContractError("Export requires offline writable implementation workload")
     state=init_state(root,state_path)
