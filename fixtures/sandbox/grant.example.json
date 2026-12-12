@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "image": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "runtime": "runc",
+  "roles": [
+    "explorer"
+  ],
+  "files": [
+    "README.md",
+    "app/src/main.py"
+  ],
+  "writable": [],
+  "seconds": 60,
+  "cleanup_seconds": 15,
+  "memory_mib": 256,
+  "cpu_millicores": 1000,
+  "pids": 64,
+  "disk_mib": 64,
+  "log_mib": 1
+}

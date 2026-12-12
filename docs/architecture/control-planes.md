@@ -50,3 +50,7 @@ The [harness adapter contract](harness-contract.md) refines the Agent adapter in
 ## Harness-first refinement (1B+)
 
 The [AET v2 harness contract](harness-contract.md) is the composition boundary. AET controls workflows, not reasoning loops. ACP is the standard communication adapter, MCP is a separate controlled tool interface. The trusted supervisor provides the connection/workspace; no adapter self-certifies isolation, authorization or budget enforcement. External IDE-launched sessions cannot be retrospectively certified as managed.
+
+## Initial sandbox backend (1C)
+
+The offline Linux Docker adapter and supervisor are described in [Phase 1C](../specifications/phase-1c.md). Operator grants remain external to candidate manifests. The supervisor stages approved source, validates daemon/container settings, controls process I/O and teardown, and supplies a bounded duplex transport for future harness SDK integration. Stronger backend, trusted provider broker and workload export are separate interfaces, not implicit fallbacks.

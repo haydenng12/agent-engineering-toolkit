@@ -33,3 +33,7 @@ Trace requirements to tests; capture baseline failures and regression checks; in
 ### Phase 1B+ harness foundation (before 1C)
 
 Versioned provider-independent contract, external profile registry, capability negotiation and hard/soft budget distinction, structured role outputs, fresh-session ledger, generic ACP v1 mapping over an injected SDK connection, reusable conformance tests and read-only CLI inspection. No live provider invocation, SDK transport installation, paid API calls or credential handling. Actual provider conformance, supervisor controls and independent review orchestration remain later gates. The v1 prototype interface is preserved, not silently promoted to v2. Quick and integration CI obey the free-only policy; full certification remains release-only.
+
+### Phase 1C implementation candidate
+
+See [sandbox specification](phase-1c.md) for the offline Linux backend, operator grant, bounded byte transport and exact acceptance/remaining limitations. Real Docker fixture evidence is required; unit doubles alone are insufficient. A local container is not the stronger hostile-workload backend. No provider calls or paid infrastructure.
