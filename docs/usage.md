@@ -1,0 +1,3 @@
+# Phase 1 foundation
+
+Requires Python 3.10+. Run bootstrap.py --project PATH to preview detected checks; add --apply to create engineering.json without overwriting existing files. Review the proposed commands before executing them. Run verify.py --project PATH --mode quick or full. Checks run locally with your permissions; use trusted configurations only. No dependencies are installed automatically. Windows npm wrappers are not yet supported by the runner; configure node and the relevant JS entry point manually. Detection currently covers root-level Python and npm projects only. Reports are printed as JSON after command output. Existing AGENTS.md is untouched.
