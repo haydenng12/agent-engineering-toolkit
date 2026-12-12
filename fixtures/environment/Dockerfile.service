@@ -1,0 +1,2 @@
+FROM python:3.12.10-slim-bookworm
+RUN mkdir -p /opt && printf 'independent image\n' > /opt/marker.txt

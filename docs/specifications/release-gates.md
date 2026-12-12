@@ -37,3 +37,7 @@ Versioned provider-independent contract, external profile registry, capability n
 ### Phase 1C implementation candidate
 
 See [sandbox specification](phase-1c.md) for the offline Linux backend, operator grant, bounded byte transport and exact acceptance/remaining limitations. Real Docker fixture evidence is required; unit doubles alone are insufficient. A local container is not the stronger hostile-workload backend. No provider calls or paid infrastructure.
+
+### Phase 1D initial provisioning candidate
+
+See [Phase 1D](phase-1d.md). Offline co-located PostgreSQL, Redis, SQLite and HTTP fixtures use the existing sandbox, approved image and digest-bound plan. Real service integration evidence is required. General Docker/Compose/Supabase, all package managers and protected evidence remain distinct outstanding gates.

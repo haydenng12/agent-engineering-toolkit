@@ -68,6 +68,24 @@ def main(argv=None):
     sandbox.add_argument("--commit",help="Full approved immutable Git commit ID")
     sandbox.add_argument("--export",action="store_true",help="Save bounded untrusted change proposal (offline implementer only)")
     sandbox.add_argument("--command-json",help="Explicit operator-approved argv as JSON")
+    env=sub.add_parser("environment",help="Plan or provision offline test environment")
+    env.add_argument("operation",choices=["plan","run"])
+    env.add_argument("--grant",type=Path,required=True)
+    env.add_argument("--state",type=Path)
+    env.add_argument("--service-registry",type=Path,help="Operator-owned exact image profiles")
+    env.add_argument("--topology",choices=["local","sidecars"],default="local")
+    env.add_argument("--mode",choices=["quick","full"],default="full")
+    env.add_argument("--approve-digest")
+    env.add_argument("--apply",action="store_true")
+    toolchain=sub.add_parser("toolchain",help="Operator-approved toolchain assembly and exact replay")
+    toolchain.add_argument("operation",choices=["plan","build","restore"])
+    toolchain.add_argument("--recipe",type=Path)
+    toolchain.add_argument("--assets",type=Path)
+    toolchain.add_argument("--state",type=Path)
+    toolchain.add_argument("--archive",type=Path)
+    toolchain.add_argument("--lock",type=Path)
+    toolchain.add_argument("--approve-digest")
+    toolchain.add_argument("--apply",action="store_true")
     sub.add_parser("validate")
     recovery=sub.add_parser("recover")
     recovery.add_argument("--apply",action="store_true")
@@ -145,6 +163,32 @@ def main(argv=None):
                 if args.result is None:
                     raise res.ContractError("Explore import requires --result")
                 result=exploration.import_result(root,exploration.load_result(args.result),apply=args.apply)
+        elif args.action=="toolchain":
+            from . import toolchain
+            if args.operation=="plan":
+                if not args.recipe or not args.assets or args.apply:
+                    raise res.ContractError("Toolchain plan requires --recipe and --assets without --apply")
+                result=toolchain.plan(root,args.recipe,args.assets)
+            elif args.operation=="build":
+                if not all((args.recipe,args.assets,args.state,args.archive,args.approve_digest,args.apply)):
+                    raise res.ContractError("Toolchain build requires explicit inputs, archive and digest approval")
+                result=toolchain.build(root,args.state,args.recipe,args.assets,args.archive,args.approve_digest)
+            else:
+                if not all((args.state,args.archive,args.lock,args.apply)):
+                    raise res.ContractError("Toolchain restore requires explicit state, archive, lock and apply")
+                result=toolchain.restore(root,args.state,args.archive,args.lock)
+        elif args.action=="environment":
+            from . import environment, sandbox_policy
+            root=project.root_path(root)
+            grant=sandbox_policy.load(args.grant,root)
+            if args.operation=="plan":
+                if args.apply or args.approve_digest:
+                    raise res.ContractError("Environment planning is read-only")
+                result=environment.plan(root,grant,args.mode,args.topology,args.service_registry)
+            else:
+                if not args.apply or args.state is None or not args.approve_digest:
+                    raise res.ContractError("Environment run requires explicit state and digest approval")
+                result=environment.run(root,args.state,grant,args.mode,args.approve_digest,args.topology,args.service_registry)
         elif args.action=="sandbox":
             from . import sandbox, sandbox_policy
             from .harness import Role
