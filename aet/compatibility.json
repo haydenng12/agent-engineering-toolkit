@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "node": {
+    "runtime_versions": [
+      "22.14.0"
+    ],
+    "managers": {
+      "npm": {
+        "versions": [
+          "10.9.2",
+          "11.6.2"
+        ],
+        "package": "npm",
+        "entry": "npm/bin/npm-cli.js",
+        "lockfiles": [
+          "package-lock.json",
+          "npm-shrinkwrap.json"
+        ]
+      },
+      "pnpm": {
+        "versions": [
+          "9.15.9",
+          "10.11.0"
+        ],
+        "package": "pnpm",
+        "entry": "pnpm/bin/pnpm.cjs",
+        "lockfiles": [
+          "pnpm-lock.yaml"
+        ]
+      },
+      "yarn-classic": {
+        "versions": [
+          "1.22.19",
+          "1.22.22"
+        ],
+        "package": "yarn",
+        "entry": "yarn/bin/yarn.js",
+        "lockfiles": [
+          "yarn.lock"
+        ]
+      },
+      "yarn-modern": {
+        "versions": [
+          "4.6.0",
+          "4.9.2"
+        ],
+        "package": "@yarnpkg/cli-dist",
+        "entry": "@yarnpkg/cli-dist/bin/yarn.js",
+        "lockfiles": [
+          "yarn.lock"
+        ]
+      }
+    }
+  },
+  "python": {
+    "runtime_versions": [
+      "3.10.16",
+      "3.12.10"
+    ],
+    "managers": {
+      "pip": {
+        "versions": [
+          "25.1.1"
+        ],
+        "lockfiles": [
+          "requirements.lock",
+          "requirements.txt"
+        ]
+      },
+      "uv": {
+        "versions": [
+          "0.7.22"
+        ],
+        "lockfiles": [
+          "uv.lock"
+        ]
+      },
+      "poetry": {
+        "versions": [
+          "2.1.3"
+        ],
+        "lockfiles": [
+          "poetry.lock"
+        ]
+      }
+    }
+  }
+}
