@@ -72,6 +72,10 @@ jobs:
       - run: >-
           python -m pip install --require-hashes --only-binary=:all: -r requirements-runtime.lock -r requirements-build.lock
       - run: python -m pip install --no-deps --no-build-isolation .
+      - name: Fetch pinned public TypeScript parser archive
+        run: python tools/fetch_typescript_fixture.py
+      - name: Real TypeScript dependency analysis
+        run: python -m unittest discover -s tests/icm_real -v
       - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager npm --version ${{ matrix.npm }}
       - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager pnpm --version ${{ matrix.pnpm }}
       - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager yarn-classic --version ${{ matrix.classic }}

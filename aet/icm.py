@@ -66,6 +66,8 @@ def load(root):
     return bundle
 
 def entries(bundle):
+    from .icm_upstream import distribution
+    distribution()
     res.validate(bundle)
     documents={DOMAINS[d]:render(d,bundle[d]) for d in res.DOMAINS}
     for d in res.DOMAINS:

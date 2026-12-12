@@ -188,7 +188,7 @@ class ACPAdapter:
             stage=self._context_lock["stage"]
             initial={"AGENTS.md","CONTEXT.md",stage+"/CONTEXT.md",stage+"/task.json"}
             data["context_files"]=[f for f in self._context_files if f["path"] in initial]
-            data["context_catalog"]=[{k:v for k,v in f.items() if k!="text"} for f in self._context_files]
+            data["context_catalog"]=[{**{k:v for k,v in f.items() if k!="text"},"required":f["path"] not in self._context_lock["optional"]} for f in self._context_files]
             data["context_read"]={"method":"_aet/context/read","params":{"sessionId":session.provider_session_id,"path":"exact catalog path"}}
             self._context_reads=initial
             self._context_bytes=sum(len(f["text"].encode("utf-8")) for f in data["context_files"])
@@ -210,7 +210,7 @@ class ACPAdapter:
             raise ContractError("ACP cancellation not confirmed")
         if self._state not in {"prompting","cancelling"}:
             raise ContractError("ACP connection closed before prompt completed")
-        if outcome is Outcome.COMPLETED and req.context_delivery=="progressive" and self._context_reads!={f["path"] for f in self._context_files}:
+        if outcome is Outcome.COMPLETED and req.context_delivery=="progressive" and not {f["path"] for f in self._context_files if f["path"] not in self._context_lock["optional"]}<=self._context_reads:
             raise ContractError("Required context files were not retrieved")
         self._state="finished"
         # usage_update.used is context occupancy, not cumulative billed tokens.

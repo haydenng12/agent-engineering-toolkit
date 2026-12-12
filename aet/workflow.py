@@ -20,7 +20,7 @@ def validate(value):
         if not isinstance(stage,dict) or set(stage)!={"id","role","guidance","requires"}:
             raise res.ContractError("Invalid stage contract")
         ident=stage["id"]
-        if not isinstance(ident,str) or not re.fullmatch(f"{i:02}_[a-z][a-z0-9-]{{0,40}}",ident) or stage["role"] not in ROLES:
+        if not isinstance(ident,str) or not re.fullmatch(f"{i:02}_[a-z][a-z0-9-]{{0,40}}",ident) or not isinstance(stage["role"],str) or stage["role"] not in ROLES:
             raise res.ContractError("Invalid stage identity or role")
         require_text(stage["guidance"],"stage guidance",4096)
         if not isinstance(stage["requires"],list) or any(not isinstance(x,str) or x not in seen for x in stage["requires"]) or len(set(stage["requires"]))!=len(stage["requires"]):
@@ -36,12 +36,13 @@ def validate(value):
     if not isinstance(refs,list) or len(refs)>16:raise res.ContractError("Invalid reference selection rules")
     paths=set()
     for rule in refs:
-        if not isinstance(rule,dict) or set(rule)!={"path","roles","components"}:
+        if not isinstance(rule,dict) or not {"path","roles","components"}<=set(rule) or set(rule)-{"path","roles","components","required"}:
             raise res.ContractError("Invalid reference rule")
+        if type(rule.get("required",True)) is not bool:raise res.ContractError("Invalid reference requirement")
         sp.safe_path(rule["path"])
         if rule["path"].casefold() in paths:raise res.ContractError("Duplicate reference rule")
         paths.add(rule["path"].casefold())
-        if not isinstance(rule["roles"],list) or not rule["roles"] or any(r not in ROLES-{"verifier"} for r in rule["roles"]) or len(set(rule["roles"]))!=len(rule["roles"]):
+        if not isinstance(rule["roles"],list) or not rule["roles"] or any(not isinstance(r,str) or r not in ROLES-{"verifier"} for r in rule["roles"]) or len(set(rule["roles"]))!=len(rule["roles"]):
             raise res.ContractError("Invalid reference roles")
         if not isinstance(rule["components"],list) or len(rule["components"])>64:
             raise res.ContractError("Invalid reference components")
