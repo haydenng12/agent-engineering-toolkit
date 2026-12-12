@@ -1,0 +1,13 @@
+{
+  "repository": "RinDig/icm-architect",
+  "commit": "8bc2f5610d3843b3ffa31a142effe6b6337fef3c",
+  "files": {
+    "LICENSE": "11070c9a9e28eb3d92e7ba940b563e6a2e63658c",
+    "README.md": "4363d15909d7bfb8769f596f96621808fb176021",
+    "SKILL.md": "32b876a5fa8da689bc86582ec1dbf022008f34c0",
+    "references/core.md": "36a3c9a146acc794a6eb16c0757a966fe84e7e26",
+    "references/forms.md": "aea873106d237e3bc3a722de0fed4490f216bb3b",
+    "references/system-map.md": "32d08aa28bc936be1ca490eccc416855a3a1333a",
+    "references/bundle-from-sources.md": "13e24df7e55c380f45a9adcf511df966522853c9"
+  }
+}
