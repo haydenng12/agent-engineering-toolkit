@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "runtimes": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "services": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "setup": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "migrations": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "seed": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "secrets": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  }
+}

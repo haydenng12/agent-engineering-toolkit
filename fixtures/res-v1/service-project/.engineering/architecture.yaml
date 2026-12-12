@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "components": {
+    "status": "confirmed",
+    "value": [
+      {
+        "id": "web",
+        "path": "app",
+        "responsibility": "Web and API",
+        "interfaces": [
+          "HTTP"
+        ],
+        "owner": "example-maintainer"
+      },
+      {
+        "id": "db",
+        "path": "db",
+        "responsibility": "Persistence",
+        "interfaces": [
+          "SQL"
+        ],
+        "owner": null
+      }
+    ],
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "allowed_dependencies": {
+    "status": "confirmed",
+    "value": [
+      {
+        "from": "web",
+        "to": "db"
+      }
+    ],
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "decisions": {
+    "status": "confirmed",
+    "value": [],
+    "source": "Example maintainer declaration",
+    "reason": null
+  }
+}

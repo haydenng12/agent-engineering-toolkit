@@ -1,0 +1,31 @@
+# Release gates and verification plan
+
+Normative: no phase is complete merely because files exist. A gate must be backed by executed evidence at the exact reviewed snapshot. Required failures, blocked checks, unavailable infrastructure and missing evidence are not passes. Policy/security changes require a separate authorized authority; the implementer cannot approve its own changes. Document deviations and residual risk; no agent can approve its own gate changes. No automatic merge or release in Phase 1A.
+
+## Phase 1A acceptance
+
+| ID | Requirement | Evidence |
+| --- | --- | --- |
+| A1 | Six strict versioned manifest domains, explicit unknown/inferred/stale/NA | Schema metaschema check, valid incomplete and service examples, negative schema tests |
+| A2 | Safe bounded YAML and portable lexical paths | Duplicate/unsafe tag/alias/depth/size/path tests |
+| A3 | Referential integrity, no service cycles, required profiles and budget consistency | Cross-domain negative tests |
+| A4 | Distinct validity/readiness/authorization | Operation-specific readiness tests including unknown policy and overlapping paths; authorized always false |
+| A5 | Deterministic structured README preserving user prose | Render/merge idempotence, marker-injection and malformed marker tests |
+| A6 | Migration preserves prototype input; inferred only, no writes | Legacy proposal, source digest, invalid inputs and CLI no-mutation tests |
+| A7 | Normative architecture, threat register, ADR, release criteria | Independent human review of specifications; explicit trust boundaries and residual risks |
+| A8 | Cross-platform reference tests | Real CI matrix: Windows/Linux/macOS x Python 3.10/3.12; statement coverage >=90%, branch coverage >=85% for reference validator separately; no skipped mandatory cases |
+| A9 | Reuse mature components | JSON Schema/PyYAML/jsonschema/coverage; dependency review, no custom runtime/crypto |
+| A10 | Phase 1A not mistaken for an enforcement product | Reference CLI read-only; later controls explicitly unimplemented; PR review and final CI evidence |
+
+## Later phase gates (not achieved here)
+
+1B: installable CLI; migration rollback and atomic writes; no normal discovery when manifest valid; drift/provenance; exact version resolution and real npm, pnpm, Yarn Classic/modern fixtures across supported OS/runtime combinations; Python package adapters; documented matrix and unsupported-version rejection; reviewed dependency lock strategy.
+1C: default-deny sandbox, isolated identity, no host socket/home/credentials, memory/CPU/PID/disk/log/network caps, OS/job workload cleanup, timeout/cancel/restart tests including grandchildren and concurrent runs. No unrestricted fallback. Stronger isolation for hostile workloads.
+1D: Docker/Compose, PostgreSQL, Redis, SQLite, Supabase, HTTP mock adapters with readiness, migration, seed, isolated credentials, collision/cleanup/failure tests and local/CI parity. Supported combinations run actual services; missing infrastructure blocks. Other services follow tested adapters.
+1E: externally approved protected policies/tests, exact snapshot identity, signed evidence with existing attestation tech, stale/mismatched/forged evidence rejection, no secrets in logs, protected CI, adversarial tests against gate tampering. Signature does not establish assertion correctness.
+1F: separate implementer/reviewer sessions, deterministic persisted orchestration, bounded revisions/resources, snapshot-bound invalidation, read-only reviewer, malformed result rejection; supervised/selective/autonomous modes tested against external policy, including no per-task human approval on preauthorized autonomous tasks and rejection of self-escalation; independently labeled >=50 patch benchmark, 100% detection of seeded critical defects, >=90% blocking-defect recall, <=10% false blocking rate, 100% valid accepted structured results and zero unauthorized mutations or uncontrolled loops. Report repeated results and uncertainty; these are benchmark targets, not general guarantees.
+1G: pilot representative real Python/TypeScript/service projects; measure onboarding effort, defects, review accuracy, flakiness, cost, latency and cleanup compared to baseline; no production credentials without explicit policy.
+
+## Universal definition of done
+
+Trace requirements to tests; capture baseline failures and regression checks; independently review code and evidence; exercise normal, boundary, failure and adversarial paths as applicable. Deterministic control-plane modules target >=90% statement and >=85% branch coverage, with explicit positive/negative critical decision cases. Coverage is not correctness; add property/state/mutation tests for critical invariants as relevant. Keep dependencies pinned/reviewed, provider logic behind adapters, secrets out of source and logs, compatibility claims bounded by real tests, and documentation synchronized. Require a protected policy-controlled merge gate before production claims. Phase 1A CI runs candidate-owned contracts and is development evidence, not the trusted independent verifier planned in 1E.
