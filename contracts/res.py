@@ -73,7 +73,7 @@ def parse_yaml(raw: bytes):
     except (yaml.YAMLError, UnicodeError, TypeError, ValueError, RecursionError) as exc:
         if isinstance(exc, ContractError):
             raise
-        raise ContractError(f"Invalid YAML: {exc}") from exc
+        raise ContractError("Invalid YAML syntax or unsupported scalar") from exc
 
 
 def load_bundle(root: Path):
@@ -116,7 +116,7 @@ def portable_path(path):
             raise ContractError(f"Non-portable project path: {path!r}")
 
 
-def check_paths(schema, value):
+def check_paths(value):
     # Explicitly traverse only contract fields that represent repository paths.
     for c in get(value, "architecture", "components") or []:
         portable_path(c["path"])
@@ -152,7 +152,7 @@ def validate(bundle):
         err = errors[0]
         # Report field path, not full input values (which may contain sensitive data).
         raise ContractError(f"Schema violation at /{'/'.join(map(str, err.absolute_path))}: {err.validator}")
-    check_paths(SCHEMA, bundle)
+    check_paths(bundle)
     components = unique_ids(get(bundle, "architecture", "components") or [], "component")
     runtimes = unique_ids(get(bundle, "environment", "runtimes") or [], "runtime")
     services_list = get(bundle, "environment", "services") or []
@@ -212,14 +212,16 @@ def readiness(bundle, operation):
     if operation not in {"docs", "verify", "services", "review", "release"}:
         raise ContractError("Unknown readiness operation")
     required = {}
-    if operation != "docs":
+    if operation == "services":
+        required.update({d: BASE[d] for d in ("project", "environment", "policy")})
+    elif operation != "docs":
         required.update(BASE)
     if operation in {"review", "release"}:
-        for domain, fields in REVIEW.items():
+        for domain, fields in {**REVIEW, "verification": ("protected_suite",), "policy": ("signing_identity",)}.items():
             required[domain] = required.get(domain, ()) + fields
     if operation == "release":
         for domain, fields in RELEASE.items():
-            required[domain] = required.get(domain, ()) + fields
+            required[domain] = tuple(dict.fromkeys(required.get(domain, ()) + fields))
     blockers = []
     for domain, fields in required.items():
         for field in fields:
@@ -236,7 +238,7 @@ def readiness(bundle, operation):
             return a == "." or b == "." or a == b or a.startswith(b+"/") or b.startswith(a+"/")
         if any(overlaps(w, p) for w in writable for p in protected):
             blockers.append("policy.writable_paths: overlaps protected paths")
-        if not any("quick" in c["profiles"] for c in get(bundle, "verification", "checks") or []):
+        if operation != "services" and not any("quick" in c["profiles"] for c in get(bundle, "verification", "checks") or []):
             blockers.append("verification.checks: no quick profile")
         for runtime in get(bundle, "environment", "runtimes") or []:
             if runtime["kind"] == "node" and not runtime["package_manager"]:
@@ -277,6 +279,8 @@ def merge_readme(existing, bundle):
     a, b = existing.index(BEGIN), existing.index(END)
     if a >= b or (a and existing[a-1] != "\n") or (b and existing[b-1] != "\n"):
         raise ContractError("Malformed README markers")
+    if a + len(BEGIN) < len(existing) and existing[a+len(BEGIN)] not in "\r\n":
+        raise ContractError("Malformed README opening marker")
     if b + len(END) < len(existing) and existing[b+len(END)] not in "\r\n":
         raise ContractError("Malformed README closing marker")
     return existing[:a] + section + existing[b+len(END):]
@@ -315,6 +319,8 @@ def migrate_legacy(raw):
         return {"argv": c["argv"], "cwd": c.get("cwd", "."), "timeout_seconds": c.get("timeout", 300)}
     checks = []
     for i, c in enumerate(old["checks"], 1):
+        if not isinstance(c, dict):
+            raise ContractError("Invalid legacy check")
         checks.append({"id": f"legacy-{i}", "name": c.get("name", f"legacy-{i}"),
                        "component": None, "command": command(c), "kind": "other",
                        "profiles": ["quick", "full"] if c.get("quick") is True else ["full"],
@@ -355,5 +361,5 @@ def main():
         return 2
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(main())

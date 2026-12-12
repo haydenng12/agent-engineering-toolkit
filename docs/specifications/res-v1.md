@@ -1,0 +1,50 @@
+# RES v1 normative specification
+
+Status: proposed. MUST/MUST NOT are normative; SHOULD indicates a justified default. Schema version is the integer 1. The manifest files are declarations, never permissions.
+
+## Layout and source of truth
+
+A managed repository MUST have .engineering/project.yaml, architecture.yaml, environment.yaml, verification.yaml, policy.yaml and review.yaml. README.md MUST have a single generated engineering-context section bounded by AET:RES:BEGIN and AET:RES:END HTML comments. Existing prose and AGENTS.md are user-owned; tooling MUST NOT overwrite them. Application layout is declared by component paths, not imposed. docs/requirements and docs/decisions are recommended locations; alternative paths MUST be declared. An agent MUST be able to load a single relevant domain, plus the cross-domain references it needs. The six-domain assembled bundle is the unit of validation.
+
+The schema at schemas/res-v1.schema.json is normative for shape and types; contracts/res.py is the executable semantic reference. If they disagree, block and resolve through review; neither may silently override the other. Future implementations MUST pass the reference contract suite. Schema is distributed by a trusted toolkit installation, never loaded from an untrusted project. The project manifest is NOT the authoritative security policy; effective policy is the intersection of project requests and externally approved controller policy, with deny winning. An untrusted commit cannot change external approval, signer, protected suite, or policy.
+
+## Syntax
+
+UTF-8, one YAML document per file, JSON-compatible data model. Quote versions, dates and ambiguous scalars (PyYAML's YAML 1.1 scalar resolution applies); JSON syntax is a valid YAML subset. Reject duplicate/non-string mapping keys, custom tags, aliases, anchors, directives, non-JSON scalars, oversized inputs (>256 KiB per file), excessive token count (>50,000) and depth (>32). Never evaluate expressions, shell substitutions, or remote schema references during validation. Reject unknown fields and unsupported versions. No secrets or actual credentials in manifests; use opaque references only. No path traversal, absolute paths, drive-relative paths, backslashes, platform-invalid characters, reserved Windows names, or ambiguous segments. '.' denotes repository root. Runtime containment MUST additionally validate real paths/symlinks on each use; lexical checks are not isolation.
+
+## Field knowledge
+
+Every declared domain field MUST exist as {status, value, source, reason}. confirmed requires non-null typed value and a provenance reference; inferred/stale require typed value, source and reason; unknown requires null value and source and a reason; not_applicable requires null value and reason. Use confirmed empty arrays for verified absence; never equate unknown with empty. Confirmation is a declaration, not proof of identity or a trusted approval. A maintainer or trusted source must establish provenance during onboarding; controller validates authority independently. Staleness can be declared now; automatic drift/freshness detection belongs to 1B. Inferred or stale fields cannot satisfy mandatory planning requirements.
+
+## Domains
+
+| File | Responsibilities |
+| --- | --- |
+| project | Stable project ID, name, purpose, maintainers, requirements, deployment |
+| architecture | Component IDs, relative paths, responsibilities, interfaces, ownership, allowed dependency edges, ADR references |
+| environment | Runtime and package-manager version declarations, lockfiles, service dependency graph, setup/migration/seed commands, opaque secret references |
+| verification | Named checks, argv, cwd, deadlines, kind, quick/full profiles, runtime/service references, protected external test-suite identity |
+| policy | Sandbox class, default-deny outbound network requests, writable/protected paths, environment allowlist, resource budgets, production access prohibition, external approval/signing identity references |
+| review | Implementer/reviewer adapters and models, separate-session requirement, human release approval |
+
+IDs are unique within their collection and references must resolve within the bundle. An unknown target collection cannot establish a reference: defer the dependent field until resolved. Service dependency cycles are invalid. Architecture dependency edges are directed, deny by default when confirmed; self-edges are invalid. The controller must enforce actual imports later; declaring a dependency graph does not enforce it. Check profiles include full; quick checks may not depend on managed services. All declared checks in the chosen profile are required; no implicit skip. Commands are argv vectors, never shell snippets interpreted by the controller; package-manager scripts may execute code inside a sandbox. Runtime version declarations are requests; exact resolution, version validation, image digest pinning and lockfile verification are 1B/1D responsibilities. A service adapter owns default readiness/provisioning; null override is not a claim the service is healthy. External-test services are separately approved, never production. Custom adapters need a registered implementation or block.
+
+## Planning readiness and authorization
+
+validate establishes structural and semantic validity. readiness(operation) separately identifies missing/inferred/stale required fields and unsafe policy overlap. docs requires valid bundle only. services requires identity/maintainers, environment and execution policy. verify additionally requires architecture and checks. review additionally requires both agents, fresh session and protected suite/signing identity. release additionally requires requirements, deployment and human-approval requirement. A deployment marked not_applicable blocks release but not verification. A protected path set must include .engineering, .github/workflows and AGENTS.md; writable roots must not overlap protected roots (case-insensitive comparison). No quick profile or Node manager declaration blocks verification planning. Budgets must be positive and command cap no greater than overall cap. All actual execution needs separate trusted authorization and enforced isolation. Reference readiness always returns authorized=false. Missing environment prerequisites must become blocked, never passed or silently skipped.
+
+## Onboarding and drift
+
+New repositories start with explicit unknown fields. Existing repository discovery MAY read bounded, known manifests and configuration; no broad semantic source scan by default. It MUST be read-only, mark guesses inferred, show sources, and ask for confirmation when needed. Once a valid manifest exists, normal workflows MUST consume it, not re-discover. Drift detection is a separate diagnostic; never silently update a confirmed declaration. A project with no services declares confirmed [] and does not provision containers solely because the toolkit is installed.
+
+## README
+
+The generated section has fixed domain order, alphabetically sorted fields, a one-line JSON record for each field (including explicit null/status/source/reason), and planning blocker summaries. JSON is escaped for Markdown safety. Rendering must be deterministic from an identical valid bundle; no timestamps or local absolute paths. The generated section is machine-readable but not canonical configuration. Synchronization replaces only the single valid marked region, preserves prefix/suffix exactly, appends when absent, rejects malformed/duplicate markers. Actual file write and atomic replacement are 1B; the reference returns text only. Agents should read relevant domain files for structured consumption, not parse user prose.
+
+## Migration/versioning
+
+Unknown schema versions fail closed; no best-effort coercion. A new incompatible schema requires a new version, explicit forward migration, fixture pairs, validation of output and maintainer review. The reference legacy prototype engineering.json migration produces an inferred, non-executable proposal; preserves the entire parsed original, records a hash of original bytes, and reports unmapped hints. The original file must be retained unchanged; no installation or execution is authorized. No general v2 migration exists before a v2 schema exists. Migration must preserve input or reject unsupported representations rather than silently discard information.
+
+## Scope
+
+Phase 1A supplies reference validation, rendering/merge and legacy proposal only. No project execution, sandbox, signer, service lifecycle, reviewer invocation, branch protection, or enforceable architecture imports are implemented here. These are explicit later phase acceptance contracts, not current product capabilities.
