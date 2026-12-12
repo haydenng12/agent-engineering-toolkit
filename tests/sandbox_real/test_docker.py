@@ -142,7 +142,7 @@ for name in ("/workspace/README.md","/workspace/app/tests/test.py","/workspace/A
         self.assertNotEqual(records[0]["name"],records[1]["name"])
     def test_export_changes_without_host_mutation(self):
         record=sb.execute(self.root,self.state,self.grant,Role.IMPLEMENTER,
-            ["python","-c","from pathlib import Path; Path('app/src/main.py').write_text('VALUE=43\n'); Path('app/src/new.py').write_text('new\n')"],export=True)
+            ["python","-c","from pathlib import Path; Path('app/src/main.py').write_text('VALUE=43\\n'); Path('app/src/new.py').write_text('new\\n')"],export=True)
         self.assertEqual(record["outcome"],"completed",record)
         self.assertTrue(record["cleanup_confirmed"])
         proposal=json.loads((self.state/record["name"]/"proposal.json").read_bytes())

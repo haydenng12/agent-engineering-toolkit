@@ -266,10 +266,11 @@ def reservations(state):
     return result
 
 @contextmanager
-def admit(state,run,grant,record):
+def admit(state,run,grant,record,global_accounting=False):
     """Atomically reserve resources before any source staging or daemon command."""
     reservation={k:(1 if k=="max_runs" else getattr(grant,k)) for k in DEFAULT_LIMITS}
     active=None
+    shared=False
     try:
         with FileLock(str(state/"admission.lock"),timeout=5):
             maximum=limits(state)
@@ -282,12 +283,25 @@ def admit(state,run,grant,record):
             record["reservation"]=reservation
             save(run/"run.json",record)
             fsync_dir(state)
+            if global_accounting:
+                from .sandbox_host import reserve
+                reserve(state,run.name,reservation,DEFAULT_LIMITS)
+                shared=True
         yield
     except Timeout as exc:
         raise res.ContractError("Sandbox admission lock unavailable") from exc
     finally:
-        if active is not None:
-            active.release()
+        try:
+            if shared and record.get("cleanup_confirmed") is True and record.get("state")=="closed":
+                from .sandbox_host import release
+                release(state,run.name)
+            elif global_accounting and not shared and active is not None:
+                # No workload can have started before reservation succeeded.
+                record.update(state="closed",cleanup_confirmed=True,outcome="blocked")
+                save(run/"run.json",record)
+        finally:
+            if active is not None:
+                active.release()
 
 class Duplex:
     """Bounded byte transport for a trusted protocol bridge.
@@ -405,7 +419,7 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
         if left<=0:
             raise subprocess.TimeoutExpired("sandbox deadline",grant.seconds)
         return left
-    with admit(state,run,grant,record):
+    with admit(state,run,grant,record,global_accounting=docker_factory is Docker):
         try:
             if commit is None:
                 staged=policy.snapshot(root,grant,snapshot)
@@ -531,7 +545,10 @@ def recover(root,state_path,*,apply=False,docker_factory=Docker):
                 record=json.loads(journal.read_bytes())
                 if record.get("name")!=run.name or record.get("version")!=1:
                     raise res.ContractError("Invalid recovery journal")
-                if record.get("state")=="closed":
+                if record.get("state")=="closed" and record.get("cleanup_confirmed") is True:
+                    if apply and docker_factory is Docker:
+                        from .sandbox_host import release
+                        release(state,run.name)
                     continue
                 if apply:
                     backend=docker_factory(state)
@@ -540,7 +557,12 @@ def recover(root,state_path,*,apply=False,docker_factory=Docker):
                                   state="closed" if clean else "cleanup_pending")
                     if clean:
                         remove_snapshot(run/"source")
+                    (run/"proposal.json").unlink(missing_ok=True)
+                    record.pop("proposal_sha256",None)
                     save(journal,record)
+                    if clean and docker_factory is Docker:
+                        from .sandbox_host import release
+                        release(state,run.name)
                 results.append({"name":run.name,"state":record["state"],"cleanup_confirmed":record["cleanup_confirmed"]})
         except Timeout:
             results.append({"name":run.name,"state":"active","cleanup_confirmed":False})
