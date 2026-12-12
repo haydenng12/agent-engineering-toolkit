@@ -60,32 +60,35 @@ def command(argv):
         raise res.ContractError("Invalid executable")
     return list(argv)
 
-def create_args(name,grant,snapshot,argv,interactive=False,export=False):
+def create_args(name,grant,snapshot,argv,interactive=False,export=False,network="none"):
     # Split total writable tmpfs budget; /dev/shm and /tmp also count.
     disk=grant.disk_mib*policy.MIB
     shm=4*policy.MIB
     tmp=(disk-shm)//(len(grant.writable)+1)
     args=["create","--name",name,"--label",LABEL+"="+name,
-          "--pull=never","--runtime",grant.runtime,"--network=none","--ipc=private",
+          "--pull=never","--runtime",grant.runtime,"--network="+network,"--ipc=private",
           "--cgroupns=private","--user",f"{UID}:{UID}","--read-only",
           "--cap-drop=ALL","--security-opt=no-new-privileges:true","--init",
           "--memory",str(grant.memory_mib*policy.MIB),"--memory-swap",str(grant.memory_mib*policy.MIB),
           "--cpus",f"{grant.cpu_millicores/1000:.3f}","--pids-limit",str(grant.pids),
           "--ulimit","nofile=256:256","--ulimit","core=0:0",
           "--shm-size",str(shm),"--log-driver=none","--no-healthcheck",
-          "--restart=no","--hostname=aet-workload","--workdir=/workspace",
+          "--restart=no","--workdir=/workspace" if snapshot is not None else "/tmp",
           "--entrypoint",ENTRY]
+    if network=="none":args.append("--hostname=aet-workload")
     if interactive:
         args.append("--interactive")
-    if "," in str(snapshot):
+    if snapshot is not None and "," in str(snapshot):
         raise res.ContractError("Unsupported snapshot mount path")
-    for dest in ("/input","/workspace"):
+    for dest in (("/input","/workspace") if snapshot is not None else ()):
         args.extend(["--mount",f"type=bind,src={snapshot},dst={dest},readonly,bind-propagation=rprivate"])
     def tmpfs(dest):
         return f"{dest}:rw,nosuid,nodev,size={tmp},uid={UID},gid={UID},mode=0700"
     args.extend(["--tmpfs",tmpfs("/tmp")])
     for path in grant.writable:
         args.extend(["--tmpfs",tmpfs("/workspace/"+path)])
+    if snapshot is None:
+        return args+[grant.image,*command(argv)[1:]]
     bootstrap=BOOTSTRAP
     if export:
         from .sandbox_export import COLLECTOR
@@ -162,12 +165,12 @@ class Docker:
         except (OSError,ValueError,subprocess.TimeoutExpired):
             return False
 
-def assert_config(info,grant,snapshot,interactive=False):
+def assert_config(info,grant,snapshot,interactive=False,network="none"):
     """Inspect effective Docker configuration before starting any workload."""
     h,c=info["HostConfig"],info["Config"]
     if (info.get("Image")!=grant.image or c.get("User")!=f"{UID}:{UID}" or
         h.get("Privileged") is not False or h.get("ReadonlyRootfs") is not True or
-        h.get("NetworkMode")!="none" or h.get("PidMode") not in ("", "private") or
+        h.get("NetworkMode")!=network or h.get("PidMode") not in ("", "private") or
         h.get("IpcMode")!="private" or h.get("CgroupnsMode")!="private" or
         h.get("Runtime")!=grant.runtime or h.get("CapAdd") or
         set(h.get("CapDrop") or [])!={"ALL"} or "no-new-privileges:true" not in (h.get("SecurityOpt") or []) or
@@ -188,11 +191,11 @@ def assert_config(info,grant,snapshot,interactive=False):
     if any(set(value.split(","))!=flags for value in tmpfs.values()):
         raise res.ContractError("Unexpected scratch mount options")
     mounts=[m for m in info.get("Mounts",[]) if m.get("Type")!="tmpfs"]
-    if len(mounts)!=2 or {m.get("Destination") for m in mounts}!={"/input","/workspace"} or any(
+    if len(mounts)!=(2 if snapshot is not None else 0) or {m.get("Destination") for m in mounts}!=({"/input","/workspace"} if snapshot is not None else set()) or any(
         m.get("Type")!="bind" or m.get("RW") is not False or m.get("Source")!=str(snapshot)
         or m.get("Propagation")!="rprivate" for m in mounts):
         raise res.ContractError("Unexpected host mount")
-    if c.get("Entrypoint")!=[ENTRY] or c.get("WorkingDir")!="/workspace":
+    if c.get("Entrypoint")!=[ENTRY] or c.get("WorkingDir")!=("/workspace" if snapshot is not None else "/tmp"):
         raise res.ContractError("Unexpected entrypoint")
 
 def init_state(root,path):
@@ -394,9 +397,11 @@ def drain(proc,deadline,limit,cancelled,channel=None,capture=None):
                     except queue.Full:
                         return "transport_backpressure",count
 
-def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False,expected_manifest=None,expected_grant=None,expected_snapshot=None):
+def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False,expected_manifest=None,expected_grant=None,expected_snapshot=None,sidecars=None,argv_factory=None):
     root=project.root_path(root)
     argv=command(argv)
+    if sidecars is not None and (docker_factory is not Docker or export or channel is not None or argv_factory is None):
+        raise res.ContractError("Sidecar execution requires trusted environment controller")
     bundle=project.load(root)
     grant=policy.effective(policy.validate_grant(grant),bundle,role)
     if expected_manifest is not None and expected_manifest!="sha256:"+project.digest(project.json_bytes(bundle)):
@@ -440,10 +445,22 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
             record["backend"]=backend.info(grant,timeout=min(15,remaining()))
             record["state"]="creating"
             save(journal,record)
+            work_grant=grant
+            network="none"
+            if sidecars:
+                from .environment_sidecars import start as start_services,names,KINDS
+                from .sandbox_watchdog import Watchdog
+                record["sidecars"]=names(name,[s for s in sidecars if s["adapter"] in KINDS])
+                save(journal,record)
+                watchdog=Watchdog(state,name,started+grant.seconds,grant.cleanup_seconds)
+                watchdog.ready(min(5,remaining()))
+                create_uncertain=True
+                work_grant,network,descriptors=start_services(backend,name,grant,sidecars,remaining,watchdog)
+                argv=command(argv_factory(descriptors))
             create_uncertain=True
-            backend.require(create_args(name,grant,snapshot,argv,channel is not None,export),timeout=min(15,remaining()))
+            backend.require(create_args(name,work_grant,snapshot,argv,channel is not None,export,network),timeout=min(15,remaining()))
             create_uncertain=False
-            assert_config(backend.inspect(name,timeout=min(10,remaining())),grant,snapshot,channel is not None)
+            assert_config(backend.inspect(name,timeout=min(10,remaining())),work_grant,snapshot,channel is not None,network)
             if cancelled():
                 record["outcome"]="cancelled"
             elif time.monotonic()-started>=grant.seconds:
@@ -451,7 +468,7 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
             else:
                 # Real backend always gets an independent deadline/parent-death
                 # watchdog before any workload starts. Test doubles never launch Docker.
-                if docker_factory is Docker:
+                if docker_factory is Docker and watchdog is None:
                     from .sandbox_watchdog import Watchdog
                     watchdog=Watchdog(state,name,started+grant.seconds,grant.cleanup_seconds)
                     watchdog.ready(min(5,remaining()))
@@ -513,7 +530,13 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                     if not record["cleanup_confirmed"] and record["outcome"]=="completed":
                         record["outcome"]="watchdog_failed"
                 if not record["cleanup_confirmed"]:
-                    record["cleanup_confirmed"]=(backend.cleanup(name,grant.cleanup_seconds) if backend is not None else True) and not create_uncertain
+                    if backend is not None and record.get("sidecars"):
+                        from .environment_sidecars import group_cleanup
+                        record["cleanup_confirmed"]=group_cleanup(backend,name,state,grant.cleanup_seconds) and not create_uncertain
+                    else:
+                        record["cleanup_confirmed"]=(backend.cleanup(name,grant.cleanup_seconds) if backend is not None else True) and not create_uncertain
+            if create_uncertain:
+                record["cleanup_confirmed"]=False
             if channel is not None:
                 channel.finished.set()
             if proc is not None:
@@ -561,7 +584,11 @@ def recover(root,state_path,*,apply=False,docker_factory=Docker):
                     continue
                 if apply:
                     backend=docker_factory(state)
-                    clean=backend.cleanup(run.name,30)
+                    if record.get("sidecars"):
+                        from .environment_sidecars import group_cleanup
+                        clean=group_cleanup(backend,run.name,state,30)
+                    else:
+                        clean=backend.cleanup(run.name,30)
                     record.update(outcome="interrupted",cleanup_confirmed=clean,
                                   state="closed" if clean else "cleanup_pending")
                     if clean:

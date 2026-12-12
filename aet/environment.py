@@ -44,7 +44,8 @@ def ordered_services(services,selected):
 def digest(value):
     return "sha256:"+project.digest(project.json_bytes(value))
 
-def plan(root,grant,mode):
+def plan(root,grant,mode,topology="local"):
+    if topology not in ("local","sidecars"):raise res.ContractError("Unknown topology")
     root=project.root_path(root)
     if mode not in ("quick","full"):raise res.ContractError("Unknown environment mode")
     bundle=project.load(root)
@@ -63,7 +64,7 @@ def plan(root,grant,mode):
     bindings=set()
     for s in ordered_services(env["services"],selected):
         kind=s["adapter"]
-        if kind not in SUPPORTED or s["lifecycle"]!="per-run" or s["image"] is not None or s["secret_refs"] or s["config"] is not None:
+        if kind not in SUPPORTED or s["lifecycle"]!="per-run" or s["image"] not in (None,grant.image) or s["secret_refs"] or (s["config"] is not None and not (kind=="http-mock" and topology=="sidecars")):
             raise res.ContractError("Unsupported offline service declaration: "+s["id"])
         # Built-in readiness is mandatory; optional project readiness is additional.
         for b in s["bindings"]:
@@ -71,6 +72,11 @@ def plan(root,grant,mode):
             if SUPPORTED[kind].get(b["output"])!=key or key not in allowed_env or key in bindings:
                 raise res.ContractError("Unsupported, duplicate or unapproved service binding: "+key)
             bindings.add(key)
+        s=dict(s)
+        if s["config"] is not None:
+            if s["config"] not in grant.files:raise res.ContractError("Mock configuration outside approved source")
+            from .environment_mock import routes
+            s["routes"]=routes(project.read_bytes(root,s["config"],65536))
         services.append(s)
     runtimes=[]
     kinds=set()
@@ -117,25 +123,33 @@ def plan(root,grant,mode):
                        "mode":0o555 if info.st_mode&0o111 else 0o444})
     if len(services)>8 or len(steps)>64 or len(runtimes)>2:
         raise res.ContractError("Environment plan exceeds supported dimensions")
-    result={"version":1,"mode":mode,"manifest_sha256":digest(bundle),"grant_sha256":digest(asdict(grant)),
+    if topology=="sidecars":
+        from .environment_sidecars import allocation
+        allocation(grant,services)
+    result={"version":1,"topology":topology,"mode":mode,"manifest_sha256":digest(bundle),"grant_sha256":digest(asdict(grant)),
             "source":source,"snapshot_sha256":digest(source),"runtimes":runtimes,"services":services,"steps":steps,
             "seconds":grant.seconds,"image":grant.image,"runtime":grant.runtime}
     if len(project.json_bytes(result))>MAX_PLAN:
         raise res.ContractError("Environment plan too large")
     return {**result,"plan_sha256":digest(result),"authorized":False}
 
-def run(root,state,grant,mode,approved_digest):
+def run(root,state,grant,mode,approved_digest,topology="local"):
     require_digest(approved_digest)
-    spec=plan(root,grant,mode)
+    spec=plan(root,grant,mode,topology)
     if spec["plan_sha256"]!=approved_digest:
         raise res.ContractError("Environment plan changed or approval mismatch")
     # Encode bounded arguments rather than interpolating a shell command.
     runner=files("aet").joinpath("environment_worker.py").read_text(encoding="utf-8")
-    payload=base64.b64encode((runner+"\nmain("+repr(json.dumps(spec,ensure_ascii=True))+")\n").encode()).decode()
-    argv=["/usr/local/bin/python","-I","-S","-c",
-          "import base64,sys;exec(compile(base64.b64decode(''.join(sys.argv[1:])), '<aet-environment>', 'exec'))"]
-    argv.extend(payload[i:i+4000] for i in range(0,len(payload),4000))
-    outcome=sandbox.execute(root,state,grant,Role.IMPLEMENTER,argv,expected_manifest=spec["manifest_sha256"],expected_grant=spec["grant_sha256"],expected_snapshot=spec["snapshot_sha256"])
+    def make_argv(descriptors):
+        payload=base64.b64encode((runner+"\nmain("+repr(json.dumps({**spec,"sidecar_connections":descriptors},ensure_ascii=True))+")\n").encode()).decode()
+        argv=["/usr/local/bin/python","-I","-S","-c",
+              "import base64,sys;exec(compile(base64.b64decode(''.join(sys.argv[1:])), '<aet-environment>', 'exec'))"]
+        argv.extend(payload[i:i+4000] for i in range(0,len(payload),4000))
+        return argv
+    extra={}
+    if topology=="sidecars" and any(s["adapter"]!="sqlite" for s in spec["services"]):
+        extra={"sidecars":spec["services"],"argv_factory":make_argv}
+    outcome=sandbox.execute(root,state,grant,Role.IMPLEMENTER,make_argv([]),expected_manifest=spec["manifest_sha256"],expected_grant=spec["grant_sha256"],expected_snapshot=spec["snapshot_sha256"],**extra)
     return {"plan_sha256":approved_digest,"workload":outcome,
             "clean":outcome["outcome"]=="completed" and outcome["cleanup_confirmed"],
             "authorized":False,"evidence":"candidate-owned checks; not protected verification"}

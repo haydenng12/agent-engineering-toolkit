@@ -93,9 +93,9 @@ class RealEnvironmentTests(unittest.TestCase):
     def recover(self):
         if self.state.exists():
             self.assertTrue(all(x["cleanup_confirmed"] for x in sandbox.recover(self.root,self.state,apply=True)["runs"]))
-    def run_env(self,mode):
-        spec=e.plan(self.root,self.grant,mode)
-        result=e.run(self.root,self.state,self.grant,mode,spec["plan_sha256"])
+    def run_env(self,mode,topology="local"):
+        spec=e.plan(self.root,self.grant,mode,topology)
+        result=e.run(self.root,self.state,self.grant,mode,spec["plan_sha256"],topology)
         print("Environment observation:",json.dumps(result),flush=True)
         self.assertTrue(result["workload"]["cleanup_confirmed"])
         return result
@@ -104,6 +104,13 @@ class RealEnvironmentTests(unittest.TestCase):
             self.assertTrue(self.run_env("full")["clean"])
         self.assertFalse((self.root/"app/node_modules").exists())
         self.assertFalse((self.root/"app/test.sqlite").exists())
+    def test_sidecar_topology(self):
+        result=self.run_env("full","sidecars")
+        self.assertTrue(result["clean"],result)
+        self.assertEqual(len(result["workload"]["sidecars"]),3)
+        backend=sandbox.Docker(self.state)
+        for name in result["workload"]["sidecars"]:
+            with self.assertRaises(res.ContractError):backend.inspect(name)
     def test_quick_no_services(self):
         self.assertEqual(e.plan(self.root,self.grant,"quick")["services"],[])
         self.assertTrue(self.run_env("quick")["clean"])

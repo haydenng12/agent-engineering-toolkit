@@ -83,7 +83,8 @@ def main(argv=None):
             trigger=wait_trigger(sys.stdin.buffer,deadline)
         except BrokenPipeError:
             trigger="lease_closed"
-        clean=backend.cleanup(name,seconds)
+        from .environment_sidecars import group_cleanup
+        clean=group_cleanup(backend,name,state,seconds)
         save(state/name/"watchdog.json",{"trigger":trigger,"cleanup_confirmed":clean})
         return 0 if clean else 1
     except (OSError,ValueError,subprocess.TimeoutExpired):

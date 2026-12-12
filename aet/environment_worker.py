@@ -56,7 +56,7 @@ def main(raw):
     def ready(p,argv,expected,extra=None):
         until=time.monotonic()+remaining(30)
         while time.monotonic()<until:
-            if p.poll() is not None:raise RuntimeError("Service exited before readiness")
+            if p is not None and p.poll() is not None:raise RuntimeError("Service exited before readiness")
             try:
                 if command(argv,base,cap=min(2,max(.1,until-time.monotonic())),extra=extra,capture=True)==expected:return
             except (RuntimeError,subprocess.TimeoutExpired):pass
@@ -94,11 +94,32 @@ def main(raw):
             else:raise RuntimeError("Unknown installer")
             if hashlib.sha256(lock.read_bytes()).hexdigest()!=runtime["lockfile_sha256"]:
                 raise RuntimeError("Installer changed lockfile")
+        external={s["id"]:s for s in spec.get("sidecar_connections",[])}
         for index,s in enumerate(spec["services"]):
             service=base/s["id"];service.mkdir(mode=0o700)
             kind=s["adapter"]
             port=16000+index
-            if kind=="postgres":
+            if s["id"] in external:
+                details=external[s["id"]]
+                password=details["password"]
+                if kind=="postgres":
+                    ready(None,["psql","-h","127.0.0.1","-p",str(port),"-U","aet","-d","postgres","-Atc","SELECT 1"],"1",{"PGPASSWORD":password})
+                    bind(s,"connection-url",f"postgresql://aet:{password}@127.0.0.1:{port}/postgres")
+                elif kind=="redis":
+                    ready(None,["redis-cli","-h","127.0.0.1","-p",str(port),"PING"],"PONG",{"REDISCLI_AUTH":password})
+                    bind(s,"connection-url",f"redis://:{password}@127.0.0.1:{port}/0")
+                elif kind=="http-mock":
+                    import urllib.request
+                    until=time.monotonic()+remaining(30)
+                    while True:
+                        try:
+                            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health",timeout=remaining(2)) as reply:
+                                if reply.status==200:break
+                        except OSError:
+                            if time.monotonic()>=until:raise
+                            time.sleep(.15)
+                    bind(s,"base-url",f"http://127.0.0.1:{port}")
+            elif kind=="postgres":
                 # Approved toolchain image provides these absolute binaries through PATH.
                 password=secrets.token_hex(24)
                 pw=service/"password";pw.write_text(password);pw.chmod(0o600)
