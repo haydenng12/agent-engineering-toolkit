@@ -50,7 +50,10 @@ def resolve(runtime):
         args = ["uv", "sync", "--locked", "--no-install-project"]
     else:
         args = ["poetry", "sync", "--no-root", "--no-interaction"]
+    baseline = MATRIX["evidence"]["verified_baseline"]
+    evidence = "verified-baseline" if version in baseline[f"{kind}_versions"] else "candidate-unverified"
     return {"runtime_id": runtime["id"], "runtime": kind, "runtime_version": version,
+            "compatibility_evidence": evidence,
             "manager": key, "manager_version": mv, "lockfile": lock,
             "install": {"argv": args, "cwd": cwd},
             "requires_isolation": True}

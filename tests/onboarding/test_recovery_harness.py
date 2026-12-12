@@ -235,3 +235,15 @@ class HarnessTests(unittest.TestCase):
                 harness.validate_result(self.req,self.session,dataclasses.replace(self.result,**{field:value}))
         failure=dataclasses.replace(self.result,outcome=harness.Outcome.TIMED_OUT,reported_tokens=None,reported_cost_cents=None)
         self.assertEqual(harness.validate_result(self.req,self.session,failure),failure)
+
+    def test_event_validation(self):
+        event=harness.Event(self.session.session_id,1,"progress","data")
+        self.assertEqual(harness.validate_events(self.session,(event,),after=0,limit=1),1)
+        self.assertEqual(harness.validate_events(self.session,(),after=1,limit=1),1)
+        for events,after,limit in (((event,),1,1),((event,event),0,2),
+                                  ((event,),0,0),((event,),-1,1),((event,event),0,1),
+                                  ((dataclasses.replace(event,session_id="bad"),),0,1),
+                                  ((dataclasses.replace(event,kind=""),),0,1),
+                                  ((dataclasses.replace(event,message=None),),0,1)):
+            with self.assertRaises(res.ContractError):
+                harness.validate_events(self.session,events,after=after,limit=limit)

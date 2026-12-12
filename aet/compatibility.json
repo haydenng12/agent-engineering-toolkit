@@ -98,5 +98,23 @@
       "3.12",
       "3.13"
     ]
+  },
+  "evidence": {
+    "verified_baseline": {
+      "commit": "bbae2a55e257c3baf7267b4605435dea658f902d",
+      "workflow_run": 48921152200,
+      "successful_jobs": 18,
+      "node_versions": [
+        "22.14.0"
+      ],
+      "python_versions": [
+        "3.10.11",
+        "3.10.22",
+        "3.12.10",
+        "3.12.16"
+      ]
+    },
+    "expanded_matrix_status": "candidate-unverified",
+    "wheel_collection_run": 48922205071
   }
 }

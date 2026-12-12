@@ -123,3 +123,21 @@ def validate_result(request: Request, session: Session, result: Result):
             raise ContractError("Missing or excessive reported usage")
     # Completion means provider finished; it is not review approval or verified code.
     return result
+
+
+def validate_events(session: Session, events: tuple[Event, ...], *, after: int, limit: int):
+    """Check ordering and bounded delivery; provider event text remains untrusted."""
+    if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 1000:
+        raise ContractError("Invalid event cursor or limit")
+    if not isinstance(events,tuple) or len(events)>limit:
+        raise ContractError("Invalid or excessive event batch")
+    cursor=after
+    for event in events:
+        if not isinstance(event,Event) or event.session_id!=session.session_id:
+            raise ContractError("Event session mismatch")
+        if type(event.sequence) is not int or event.sequence<=cursor:
+            raise ContractError("Event sequence is not strictly increasing")
+        if not isinstance(event.kind,str) or not event.kind.strip() or len(event.kind)>128 or not isinstance(event.message,str) or len(event.message)>65536:
+            raise ContractError("Invalid event payload")
+        cursor=event.sequence
+    return cursor

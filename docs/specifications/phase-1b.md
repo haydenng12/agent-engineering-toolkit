@@ -20,7 +20,7 @@ Use aet --project PATH before the subcommand.
 - compatibility: exact candidate version matrix.
 - verify --plan --quick / verify --plan --full: pure plan and explicit blockers; no project command execution.
 
-For fields not discovered, edit the YAML record with confirmed typed value, provenance and null reason. An inferred value must be reviewed. No confirmation is authenticated by this CLI. Existing .engineering is never overwritten by init/onboard. The legacy engineering.json is retained. On failure during installation, roll back the newly installed domain directory; per-file replacement is atomic. This is cooperative local editing, not a transaction against hostile concurrent processes or crash-proof distributed storage. Review stale lock/partial install manually after a hard interruption.
+For fields not discovered, edit the YAML record with confirmed typed value, provenance and null reason. An inferred value must be reviewed. No confirmation is authenticated by this CLI. Existing .engineering is never overwritten by init/onboard. The legacy engineering.json is retained. On failure during installation, roll back the newly installed domain directory; per-file replacement is atomic. This is cooperative local editing, not a transaction against hostile concurrent processes or crash-proof distributed storage. Use aet recover to inspect a pending journal and aet recover --apply to roll back interrupted edits. Conflicts with independent changes require manual resolution.
 
 ## Candidate compatibility matrix
 

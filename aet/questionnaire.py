@@ -9,7 +9,8 @@ from . import project, transactions
 def questions(bundle):
     return [{"domain":d,"field":k,"status":v["status"],"value":v["value"],"reason":v["reason"],
              "value_schema":res.SCHEMA["$defs"][d]["properties"][k]["allOf"][1]["properties"]["value"]}
-            for d in res.DOMAINS for k,v in bundle[d].items() if k!="schema_version" and v["status"] not in ("confirmed","not_applicable")]
+            for d in res.DOMAINS for k in res.SCHEMA["$defs"][d]["properties"] if k!="schema_version"
+            for v in (bundle[d][k],) if v["status"] not in ("confirmed","not_applicable")]
 
 
 def apply_answers(root, answers, *, apply=False):
@@ -61,12 +62,16 @@ def configure(root, answers_path=None, *, apply=False):
         for q in questions(bundle):
             print(f"\n{q['domain']}.{q['field']} ({q['status']})",file=sys.stderr)
             print(json.dumps(q["value_schema"]),file=sys.stderr)
-            print("Enter JSON value to confirm, or press Enter to leave unchanged.",file=sys.stderr)
+            if q["value"] is not None:
+                print("Proposed value: "+json.dumps(q["value"]),file=sys.stderr)
+            print("Enter JSON to confirm, \":accept\" for the proposed value, or Enter to leave unchanged.",file=sys.stderr)
             try:
                 raw=input()
                 if not raw.strip():
                     continue
-                value=json.loads(raw)
+                value=q["value"] if raw.strip()==":accept" else json.loads(raw)
+                if raw.strip()==":accept" and value is None:
+                    raise res.ContractError("No proposed value to accept")
                 print("Provenance/source:",file=sys.stderr)
                 source=input().strip()
             except (EOFError,KeyboardInterrupt) as exc:
