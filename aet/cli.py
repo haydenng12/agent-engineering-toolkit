@@ -31,7 +31,11 @@ def verify_plan(root, mode):
             checks.append(check)
         if not checks:
             blockers.append("No checks selected")
+    changes = project.drift(root)["changes"]
+    if any(c["path"] != "README.md" for c in changes):
+        blockers.append("Discovery source drift; reconcile the declarations before execution planning")
     return {"mode":mode,"ready_for_planning":not blockers,"authorized":False,
+            "drift":changes,
             "execution":"not implemented; requires Phase 1C sandbox",
             "blockers":blockers,"runtimes":runtimes,"checks":checks}
 

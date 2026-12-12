@@ -1,0 +1,153 @@
+import contextlib
+import copy
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from aet import project, adapters, cli
+from contracts import res
+
+class ProjectTests(unittest.TestCase):
+    def setUp(self):
+        t=tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.root=Path(t.name).resolve()
+    def write(self, name, content):
+        p=self.root/name
+        p.parent.mkdir(parents=True,exist_ok=True)
+        p.write_text(content,encoding="utf-8")
+    def node(self):
+        self.write("app/package.json",json.dumps({"name":"demo","packageManager":"npm@10.9.2","scripts":{"test:unit":"exit 0","test:integration":"exit 1"}}))
+        self.write("app/.node-version","22.14.0")
+        self.write("app/package-lock.json","{}")
+    def test_bounded_discovery_and_inference(self):
+        self.node()
+        self.write("private/package.json","not valid JSON")
+        p=project.discover(self.root,["app"])
+        self.assertEqual(len(p["sources"]),3)
+        self.assertEqual(p["bundle"]["environment"]["runtimes"]["status"],"inferred")
+        self.assertEqual(p["bundle"]["verification"]["checks"]["value"][0]["profiles"],["quick","full"])
+        self.assertEqual(p["bundle"]["environment"]["services"]["status"],"unknown")
+        self.assertFalse(p["authorized"])
+        self.assertFalse(project.discover(self.root)["hints"])
+    def test_init_dry_run_and_existing_readme(self):
+        self.write("README.md","# Mine\r\nKeep this.\r\n")
+        self.write("AGENTS.md","my instructions")
+        raw=(self.root/"README.md").read_bytes()
+        proposal=project.discover(self.root)
+        self.assertFalse(project.initialize(self.root,proposal)["applied"])
+        self.assertFalse((self.root/".engineering").exists())
+        self.assertTrue(project.initialize(self.root,proposal,apply=True)["applied"])
+        self.assertTrue((self.root/"README.md").read_bytes().startswith(raw))
+        self.assertEqual((self.root/"AGENTS.md").read_text(),"my instructions")
+        self.assertFalse(project.sync_docs(self.root)["changed"])
+        with self.assertRaises(res.ContractError):
+            project.initialize(self.root,proposal,apply=True)
+    def test_rollback_on_readme_failure(self):
+        self.write("README.md","existing")
+        proposal=project.discover(self.root)
+        with patch("aet.project.atomic_write",side_effect=OSError("simulated")):
+            with self.assertRaises(OSError):
+                project.initialize(self.root,proposal,apply=True)
+        self.assertFalse((self.root/".engineering").exists())
+        self.assertEqual((self.root/"README.md").read_text(),"existing")
+        self.assertFalse((self.root/".aet-edit.lock").exists())
+    def test_source_change_and_new_source(self):
+        self.node()
+        proposal=project.discover(self.root,["app"])
+        self.write("app/compose.yaml","services: {}")
+        with self.assertRaises(res.ContractError):
+            project.initialize(self.root,proposal,apply=True)
+        self.assertFalse((self.root/".engineering").exists())
+    def test_drift_and_docs_sync(self):
+        self.node()
+        project.initialize(self.root,project.discover(self.root,["app"]),apply=True)
+        self.assertTrue(project.drift(self.root)["clean"])
+        self.write("app/package.json",'{"scripts":{}}')
+        self.write("app/compose.yaml","services: {}")
+        (self.root/"app/.node-version").unlink()
+        self.write("README.md","# Human prose")
+        changes=project.drift(self.root)["changes"]
+        self.assertEqual({c["status"] for c in changes},{"changed","added","missing","generated_section_drift"})
+        self.assertTrue(project.sync_docs(self.root,apply=True)["applied"])
+        self.assertTrue((self.root/"README.md").read_text().startswith("# Human prose"))
+        self.assertFalse(project.drift(self.root)["clean"])
+    def test_legacy_migration_original_retained(self):
+        original='{"checks":[{"name":"test","argv":["python","-m","pytest"],"quick":true}]}'
+        self.write("engineering.json",original)
+        proposal=project.discover(self.root)
+        project.initialize(self.root,proposal,apply=True)
+        self.assertEqual((self.root/"engineering.json").read_text(),original)
+        self.assertEqual(project.load(self.root)["verification"]["checks"]["status"],"inferred")
+    def test_paths_and_locks(self):
+        for name in ("../escape","C:/path","a//b","/etc"):
+            with self.assertRaises(res.ContractError):
+                project.path_at(self.root,name)
+        self.write(".aet-edit.lock","existing")
+        with self.assertRaises(res.ContractError):
+            with project.edit_lock(self.root):
+                self.fail("lock should block")
+    def test_bad_discovery_inputs(self):
+        self.write("package.json",'{"scripts":{},"scripts":{}}')
+        with self.assertRaises(res.ContractError):
+            project.discover(self.root)
+        self.write("package.json",'{"scripts":[]}')
+        with self.assertRaises(res.ContractError):
+            project.discover(self.root)
+        with self.assertRaises(res.ContractError):
+            project.discover(self.root,["missing"])
+    def test_cli_is_non_executing(self):
+        def call(*args):
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                result=cli.main(["--project",str(self.root),*args])
+            return result,out.getvalue()
+        self.assertEqual(call("init")[0],0)
+        self.assertEqual(call("init","--apply")[0],0)
+        self.assertEqual(call("validate")[0],0)
+        self.assertEqual(call("doctor")[0],1)
+        code,result=call("verify","--plan","--full")
+        self.assertEqual(code,1)
+        self.assertFalse(json.loads(result)["authorized"])
+        self.assertEqual(call("drift")[0],0)
+        self.assertEqual(call("docs","sync")[0],0)
+        self.assertEqual(call("compatibility")[0],0)
+        with self.assertRaises(SystemExit):
+            call("verify","--full")
+    def test_plan_never_discovers(self):
+        source=Path(__file__).resolve().parents[2]/"fixtures/res-v1/service-project"
+        bundle=res.load_bundle(source)
+        self.write("app/package-lock.json","{}")
+        proposal={"bundle":bundle,"sources":{},"locations":[]}
+        project.initialize(self.root,proposal,apply=True)
+        with patch("aet.project.discover",side_effect=AssertionError("discovery not allowed")):
+            result=cli.verify_plan(self.root,"quick")
+        self.assertTrue(result["ready_for_planning"])
+        self.assertFalse(result["authorized"])
+        self.assertEqual([c["id"] for c in result["checks"]],["unit"])
+        self.assertEqual(result["runtimes"][0]["install"]["cwd"],"app")
+    def test_adapter_exact_versions_and_lockfiles(self):
+        for kind,family in adapters.MATRIX.items():
+            for manager,entry in family["managers"].items():
+                for version in entry["versions"]:
+                    name="yarn" if manager.startswith("yarn-") else manager
+                    runtime={"id":"test","kind":kind,"version":family["runtime_versions"][0],"package_manager":{"name":name,"version":version,"lockfile":entry["lockfiles"][0]}}
+                    plan=adapters.resolve(runtime)
+                    self.assertEqual(plan["manager"],manager)
+                    self.assertTrue(plan["requires_isolation"])
+                    for bad in ("latest","999.0.0","^"+version):
+                        invalid=copy.deepcopy(runtime)
+                        invalid["package_manager"]["version"]=bad
+                        with self.assertRaises(res.ContractError):
+                            adapters.resolve(invalid)
+                    invalid=copy.deepcopy(runtime)
+                    invalid["package_manager"]["lockfile"]="unknown.lock"
+                    with self.assertRaises(res.ContractError):
+                        adapters.resolve(invalid)
+    def test_atomic_conflict_preserves_file(self):
+        self.write("README.md","new")
+        with self.assertRaises(res.ContractError):
+            project.atomic_write(self.root/"README.md",b"replacement",b"old")
+        self.assertEqual((self.root/"README.md").read_text(),"new")

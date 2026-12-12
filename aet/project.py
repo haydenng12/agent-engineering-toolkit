@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import re
 import stat
 import tempfile
 
@@ -82,6 +83,8 @@ def discover(root, locations=(".",)):
     bundle = empty_bundle()
     facts = {}
     hints = []
+    runtimes = []
+    checks = []
     for location in sorted(set(locations)):
         folder = path_at(root, location)
         if not folder.is_dir():
@@ -93,7 +96,17 @@ def discover(root, locations=(".",)):
             if target.is_file():
                 facts[relative] = digest(read_bytes(root, relative))
         if prefix + "package.json" in facts:
-            pkg = res.parse_yaml(read_bytes(root, prefix + "package.json", res.MAX_BYTES))
+            def unique_pairs(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ContractError("Duplicate package.json key")
+                    result[key] = value
+                return result
+            try:
+                pkg = json.loads(read_bytes(root, prefix + "package.json", res.MAX_BYTES), object_pairs_hook=unique_pairs)
+            except (ValueError, RecursionError) as exc:
+                raise ContractError("Invalid package.json") from exc
             if not isinstance(pkg, dict):
                 raise ContractError("package.json must be an object")
             scripts = pkg.get("scripts", {})
@@ -105,6 +118,25 @@ def discover(root, locations=(".",)):
                           "script_names": sorted(scripts),
                           "lockfiles": [n for n in ("package-lock.json","npm-shrinkwrap.json","pnpm-lock.yaml","yarn.lock")
                                         if prefix+n in facts]})
+            hint = hints[-1]
+            manager = hint["package_manager"]
+            version_files = [prefix+n for n in (".node-version",".nvmrc") if prefix+n in facts]
+            versions = {read_bytes(root,n,256).decode("utf-8").strip().removeprefix("v") for n in version_files}
+            if manager and re.fullmatch(r"(npm|pnpm|yarn)@[0-9]+\.[0-9]+\.[0-9]+",manager) and len(versions)==1 and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",next(iter(versions))):
+                name, mv = manager.split("@")
+                accepted = {"npm":{"package-lock.json","npm-shrinkwrap.json"},"pnpm":{"pnpm-lock.yaml"},"yarn":{"yarn.lock"}}[name]
+                if len(hint["lockfiles"]) == 1 and hint["lockfiles"][0] in accepted:
+                    rid = f"node-{len(runtimes)+1}"
+                    runtimes.append({"id":rid,"kind":"node","version":next(iter(versions)),
+                                     "package_manager":{"name":name,"version":mv,"lockfile":prefix+hint["lockfiles"][0]}})
+                    for script in ("lint","typecheck","test:unit","test:integration","test:e2e","build"):
+                        if script in scripts:
+                            quick = script in ("lint","typecheck","test:unit")
+                            kind = {"lint":"lint","typecheck":"type","test:unit":"unit","test:integration":"integration","test:e2e":"e2e"}.get(script,"other")
+                            checks.append({"id":f"check-{len(checks)+1}","name":script,
+                                           "component":None,"command":{"argv":[name,"run",script],"cwd":location,"timeout_seconds":300},
+                                           "kind":kind,"profiles":["quick","full"] if quick else ["full"],
+                                           "runtime_ids":[rid],"service_ids":[]})
         if any(prefix+n in facts for n in ("pyproject.toml","requirements.txt","uv.lock","poetry.lock")):
             hints.append({"location": location, "kind": "python",
                           "lockfiles": [n for n in ("requirements.lock","requirements.txt","uv.lock","poetry.lock")
@@ -116,6 +148,10 @@ def discover(root, locations=(".",)):
         bundle = migration["bundle"]
     else:
         migration = None
+        if runtimes:
+            bundle["environment"]["runtimes"] = proposed(runtimes, "Explicit Node version, packageManager and matching lockfile in discovery sources")
+        if checks:
+            bundle["verification"]["checks"] = proposed(checks, "Named package.json scripts; prerequisites and service dependencies unconfirmed")
     res.validate(bundle)
     return {"bundle": bundle, "sources": facts, "hints": hints,
             "locations": sorted(set(locations)), "legacy": migration,
@@ -193,9 +229,8 @@ def initialize(root, proposal, *, apply=False):
     with edit_lock(root):
         if dest.exists() or readme_bytes(root) != old:
             raise ContractError("Repository changed since planning")
-        for name, expected in proposal["sources"].items():
-            if digest(read_bytes(root, name)) != expected:
-                raise ContractError("Discovery source changed since planning")
+        if proposal["locations"] and discover(root, proposal["locations"])["sources"] != proposal["sources"]:
+            raise ContractError("Discovery sources changed since planning")
         staging = Path(tempfile.mkdtemp(prefix=".aet-init-", dir=root))
         installed = False
         try:
@@ -243,8 +278,8 @@ def drift(root):
         if len(record["locations"]) > 32 or not all(isinstance(p,str) for p in record["locations"]):
             raise ContractError("Invalid baseline locations")
         allowed = {("" if p=="." else p+"/")+m for p in record["locations"] for m in MARKERS}
-        if not set(record["sources"]) <= allowed:
-            raise ContractError("Invalid baseline source path")
+        if not set(record["sources"]) <= allowed or not all(isinstance(v,str) and re.fullmatch(r"[a-f0-9]{64}",v) for v in record["sources"].values()):
+            raise ContractError("Invalid baseline source path or digest")
         for name in sorted(allowed):
             p = path_at(root,name)
             actual = digest(read_bytes(root,name)) if p.is_file() else None
