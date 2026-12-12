@@ -1,7 +1,6 @@
 """Real test-only SSH keys and mutations of finalized protected statements."""
 import copy
 import hashlib
-import json
 from pathlib import Path
 import subprocess
 import tempfile

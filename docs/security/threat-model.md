@@ -38,3 +38,7 @@ T19 — Approval-mode escalation: candidate or task requests autonomous mode aga
 ### Phase 1C implementation scope
 
 Offline Docker candidate addresses restricted local mounts, no inherited host credentials, no external IP egress, cgroup limits, bounded streams and restart cleanup for selected Linux workloads. Residual risks: shared kernel, approved-image trust, source selection (not a secret scanner), hostile host writers, unavailable daemon, simultaneous controller/watchdog loss or pre-start creation ambiguity, aggregate concurrency, stronger isolation and provider-broker egress. No signed evidence, hidden-test trust or production certification yet. See phase-1c.md.
+
+### Verification authority
+
+The [Phase 1E verification specification](../specifications/phase-1e.md) defines the candidate, operator, signer and relying-party boundaries for threats T03, T10–T12, T15 and T16. Approving a weak oracle, compromising the host or controller, disclosing a predictable confidential response, trusting a stale plan, or rolling back a replay ledger can invalidate a decision. Require externally administered merge enforcement and independent review before deployment.

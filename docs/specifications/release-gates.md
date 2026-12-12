@@ -45,3 +45,7 @@ See [Phase 1D](phase-1d.md). Offline co-located PostgreSQL, Redis, SQLite and HT
 ### Phase 1D+ ICM-first context
 
 See [ICM integration](icm.md). Preserve typed execution semantics, migrate existing declarations with a digest-bound transaction, keep user source layout and root AGENTS.md intact. Context packages are role-scoped, hash-bound and non-authorizing. Actual fresh-agent walk tests, harness context delivery and protected evidence remain later gates.
+
+## Phase 1E verification
+
+See [trusted verification and evidence](phase-1e.md) for independently approved policy, signed receipts, protected CI deployment, qualification and outstanding release authority controls.

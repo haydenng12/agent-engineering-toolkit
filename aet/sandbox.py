@@ -220,7 +220,7 @@ def remove_snapshot(path):
     if path.exists():
         path.chmod(0o700)
         for p in path.rglob("*"):
-            if p.is_dir() or (os.name == "nt" and p.is_file() and not p.is_symlink()):
+            if not p.is_symlink() and (p.is_dir() or (os.name == "nt" and p.is_file())):
                 p.chmod(0o700)
         shutil.rmtree(path)
 
@@ -502,7 +502,7 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                 def stop():
                     return cancelled() or (watchdog is not None and watchdog.proc.poll() is not None)
                 status,count=drain(proc,started+grant.seconds,grant.log_mib*policy.MIB,stop,channel,capture,
-                                   (lambda data:diagnostic_sink("workload",data)) if diagnostic_sink else None, **({"stdout_sink":stdout_sink} if stdout_sink is not None else {}))
+                                   (lambda data:diagnostic_sink("workload",data)) if diagnostic_sink else None, stdout_sink)
                 if time.monotonic()>=started+grant.seconds:
                     status="timed_out"
                 elif watchdog is not None and watchdog.proc.poll() is not None:

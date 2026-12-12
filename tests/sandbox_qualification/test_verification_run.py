@@ -100,6 +100,6 @@ class ProtectedRunTests(unittest.TestCase):
                                   "--stage-dir", parent / "handoff")
                     self.assertTrue(checked["consumed"])
                     self.assertIn("Verdict passed", (Path(checked["stage_directory"]) / "check.md").read_text())
-                    cli("check", *check_args, "--consume-in", parent / "ledger", expected=2, )
+                    cli("check", *check_args, "--consume-in", parent / "ledger", expected=2)
                 self.assertNotIn("AET_CREDENTIAL_CANARY_fixture", Path(run["evidence"]).read_text())
                 self.assertEqual(checked["verdict"], ["passed", "failed", "blocked"][expected])
