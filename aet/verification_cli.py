@@ -1,5 +1,8 @@
 """Operator-facing verification entry points."""
 from pathlib import Path
+import os
+import stat
+from tempfile import TemporaryDirectory
 
 from contracts import res
 from . import project, sandbox, sandbox_policy, verification
@@ -9,10 +12,27 @@ from .harness_contract import require_digest
 from .transactions import fsync_dir
 
 
+def trusted_file(root, path, private=False):
+    path = sandbox_policy.external_path(path, root)
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise res.ContractError("Operator input must be a regular unlinked file")
+    if os.name == "posix":
+        owners = (0, os.getuid())
+        if info.st_uid not in owners or info.st_mode & (0o077 if private else 0o022):
+            raise res.ContractError("Unsafe operator file permissions")
+        for parent in path.parents:
+            parent_info = parent.stat()
+            sticky_tmp = parent_info.st_uid == 0 and bool(parent_info.st_mode & stat.S_ISVTX)
+            if parent_info.st_uid not in owners or (parent_info.st_mode & 0o022 and not sticky_tmp):
+                raise res.ContractError("Unsafe operator directory ancestry")
+    return path
+
+
 def arguments(sub):
     commands = sub.add_parser("verification", help="Protected verification and signed evidence").add_subparsers(
         dest="operation", required=True)
-    for name in ("plan", "run", "check"):
+    for name in ("policy", "plan", "run", "check"):
         p = commands.add_parser(name)
         p.add_argument("--policy", type=Path, required=True)
         if name in ("plan", "run"):
@@ -28,6 +48,9 @@ def arguments(sub):
             p.add_argument("--apply", action="store_true", required=True)
         if name == "check":
             p.add_argument("--evidence", type=Path, required=True)
+            p.add_argument("--export-dir", type=Path, help="Publish verified content-addressed evidence to this directory")
+            p.add_argument("--stage-dir", type=Path, help="Publish an immutable verified ICM stage handoff under this directory")
+            p.add_argument("--consume-in", type=Path, help="Atomically redeem a passing challenge in a private gate ledger")
 
 
 def dispatch(root, args):
@@ -36,11 +59,13 @@ def dispatch(root, args):
     def external(path):
         return sandbox_policy.external_path(path, root)
 
-    rules = verification.policy(evidence.load(external(args.policy)))
+    rules = verification.policy(evidence.load(trusted_file(root, args.policy)))
+    if args.operation == "policy":
+        return {"valid": True, "authorized": False, "policy": digest(rules), "suite": digest(rules["checks"])}
     if args.operation != "plan":
         expected = require_digest(args.approved_plan)
         nonce = evidence.challenge(args.challenge)
-        signers = external(args.allowed_signers)
+        signers = trusted_file(root, args.allowed_signers)
 
     def check(package):
         verification.fields(package, "plan attestation")
@@ -49,14 +74,51 @@ def dispatch(root, args):
         return evidence.verify(package["attestation"], package["plan"], rules, nonce, signers)
 
     if args.operation == "check":
-        return check(evidence.load(args.evidence))
-    grant = sandbox_policy.load(args.grant, root)
+        package = evidence.load(args.evidence)
+        result = check(package)
+        identity = digest(package)
+        result.update(evidence_sha256=identity, project=rules["project"], verifier_stage=rules["stage"])
+        if args.export_dir:
+            directory = external(args.export_dir)
+            filename = "sha256-" + identity[7:] + ".json"
+            try:
+                evidence.publish(directory, package, filename)
+            except FileExistsError:
+                if digest(evidence.load(directory / filename)) != identity:
+                    raise res.ContractError("Conflicting evidence in export store")
+            result["export"] = str(directory / filename)
+        if args.stage_dir:
+            if rules["stage"] is None:
+                raise res.ContractError("Verified ICM summary requires a context-bound verifier stage")
+            store = sandbox.init_state(root, args.stage_dir)
+            target = store / (rules["stage"] + "-" + identity[7:])
+            # Publish the pair together. Consumers must still check the envelope
+            # with their own approved plan, challenge, clock and signer trust.
+            with TemporaryDirectory(dir=store) as temp:
+                prepared = Path(temp) / "stage"
+                prepared.mkdir(mode=0o700)
+                evidence.publish(prepared, package)
+                summary = (f"# Verified {rules['stage']} result\n\n"
+                           f"Project {rules['project']}\n\nVerdict {result['verdict']}\n\n"
+                           f"Observed checks {result['checks_observed']}\n\n"
+                           f"Approved plan {expected}\n\nEvidence {identity}\n")
+                project.atomic_write(prepared / "check.md", summary.encode())
+                fsync_dir(prepared)
+                prepared.rename(target)
+                fsync_dir(store)
+            result["stage_directory"] = str(target)
+        if args.consume_in and result["accepted"]:
+            ledger = sandbox.init_state(root, args.consume_in)
+            evidence.publish(ledger, {"challenge": nonce, "evidence": identity}, nonce + ".json")
+            result["consumed"] = True
+        return result
+    grant = sandbox_policy.load(trusted_file(root, args.grant), root)
     planned = verification.plan(root, rules, grant, args.context)
     if args.operation == "plan":
         return {"plan": planned, "plan_sha256": digest(planned), "authorized": False}
     if digest(planned) != expected:
         raise res.ContractError("Plan differs from operator approval")
-    key = external(args.signing_key)
+    key = trusted_file(root, args.signing_key, private=True)
     state = sandbox.init_state(root, args.state)
     directory = state / ("verification-" + nonce)
     directory.mkdir(mode=0o700)

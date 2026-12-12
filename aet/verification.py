@@ -4,6 +4,7 @@ import hashlib
 from importlib import metadata
 from pathlib import Path
 import re
+import stat
 import time
 
 from contracts import res
@@ -25,6 +26,7 @@ def identifier(value):
 
 
 def policy(value):
+    evidence.validate_schema("policy", value)
     fields(value, "version project revision criteria signer max_age mode context stage checks")
     if type(value["version"]) is not int or value["version"] != 1:
         raise res.ContractError("Unsupported verification policy")
@@ -62,11 +64,49 @@ def policy(value):
 def controller():
     dist = metadata.distribution("agent-engineering-toolkit")
     # Include installed code, workers, schemas and data, excluding generated caches.
-    entries = {str(p): project.digest(dist.locate_file(p).read_bytes()) for p in dist.files or ()
+    entries = {p.as_posix(): project.digest(dist.locate_file(p).read_bytes()) for p in dist.files or ()
                if p.parts[0] in {"aet", "contracts", "aet_schema_data"} and "__pycache__" not in p.parts}
     if "aet/verification.py" not in entries or Path(__file__).resolve() != dist.locate_file("aet/verification.py").resolve():
         raise res.ContractError("Use the trusted installed controller outside the source checkout")
     return {"version": dist.version, "distribution": digest(entries)}
+
+
+def source_status(root, commit, source):
+    """Describe approved working inputs relative to the baseline Git tree."""
+    changes = {}
+    for item in source:
+        name = item["path"]
+        parts = Path(name).parts
+        if len(parts) > 32 or len(name) > 512:
+            raise res.ContractError("Source path exceeds verification limits")
+        location = project.path_at(root, name)
+        if not stat.S_ISREG(location.stat().st_mode) or location.stat().st_nlink != 1:
+            raise res.ContractError("Unsupported verification input")
+        if any((parent / ".git").exists() for parent in location.parents if parent.is_relative_to(root) and parent != root):
+            raise res.ContractError("Nested repositories are unsupported")
+        data = project.read_bytes(root, name, sandbox_policy.MAX_FILE)
+        if project.digest(data) != item["sha256"] or data.startswith(b"version https://git-lfs.github.com/spec/v1"):
+            raise res.ContractError("Input changed or is an unresolved LFS pointer")
+        tree = sandbox_git.git_read(root, ["ls-tree", "-z", commit, "--", name], 4096)
+        if not tree:
+            # An absent descendant can also name a path under a gitlink.
+            for parent in Path(name).parents:
+                if parent == Path("."):
+                    break
+                entry = sandbox_git.git_read(root, ["ls-tree", "-z", commit, "--", parent.as_posix()], 4096)
+                if entry and not entry.startswith(b"040000 tree "):
+                    raise res.ContractError("Input traverses a non-tree Git object")
+            changes[name] = "untracked"
+            continue
+        meta, sep, path = tree.partition(b"\t")
+        mode, kind, oid = meta.split()
+        if not sep or path != name.encode() + b"\0" or kind != b"blob" or mode not in (b"100644", b"100755"):
+            raise res.ContractError("Only regular Git blobs are supported")
+        algorithm = "sha1" if len(oid) == 40 else "sha256"
+        blob = hashlib.new(algorithm, b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+        same_mode = (mode == b"100755") == (item["mode"] == 0o555)
+        changes[name] = "unchanged" if same_mode and blob.encode() == oid else "modified"
+    return changes
 
 
 def plan(root, rules, grant, context):
@@ -87,46 +127,79 @@ def plan(root, rules, grant, context):
         if context is None:
             raise res.ContractError("Approved ICM package required")
         lock = context_workspace.validate(sandbox_policy.external_path(context, root), rules["context"])
-        if (lock["snapshot"] != spec["snapshot_sha256"] or lock["manifest_sha256"] != spec["manifest_sha256"]
+        if (lock["policy"] != digest({**rules, "context": None, "stage": None})
+                or lock["snapshot"] != spec["snapshot_sha256"] or lock["manifest_sha256"] != spec["manifest_sha256"]
                 or not lock["workflow"] or not any(s["id"] == rules["stage"] and s["role"] == "verifier"
-                    and lock["stage"] in s["requires"] for s in lock["workflow"]["stages"])):
+                    and s["requires"] == [lock["stage"]] for s in lock["workflow"]["stages"])):
             raise res.ContractError("ICM source, declarations or verifier stage mismatch")
+        for reference in lock["references"]:
+            if reference["path"].startswith("_shared/extra-"):
+                raw = project.read_bytes(root, reference["source"], context_workspace.MAX_FILE)
+                if "sha256:" + project.digest(raw) != reference["sha256"]:
+                    raise res.ContractError("ICM source reference changed")
         context_info = {k: lock[k] for k in ("context_sha256", "stage", "compiler_sha256", "upstream", "artifacts")}
         context_info.update(workflow=digest(lock["workflow"]), verifier_stage=rules["stage"])
     elif context is not None:
         raise res.ContractError("Unexpected context package")
     return {"version": 1, "project": rules["project"], "policy": digest(rules), "suite": digest(rules["checks"]),
-            "baseline": commit, "source": spec["source"], "snapshot": spec["snapshot_sha256"],
+            "baseline": commit, "working_inputs": source_status(root, commit, spec["source"]), "source": spec["source"], "snapshot": spec["snapshot_sha256"],
             "manifest": spec["manifest_sha256"], "grant": digest(asdict(reviewer)), "controller": controller(),
             "environment": spec["environment_lock"], "provision": spec["plan_sha256"], "context": context_info}
 
 
-def observe(record, plan, expected_grant):
+class CanaryDetector:
+    """Drop diagnostic bytes after testing a reserved synthetic credential marker."""
+    marker = b"AET_CREDENTIAL_CANARY_"
+
+    def __init__(self):
+        self.tails = {}
+        self.detected = False
+
+    def observe(self, stream, data):
+        window = self.tails.get(stream, b"") + data
+        self.detected |= self.marker in window
+        self.tails[stream] = window[-(len(self.marker) - 1):]
+
+
+def receipt(record):
+    backend = record.get("backend", {})
+    return {"run": record["name"], "image": backend.get("image"), "runtime": backend.get("runtime"),
+            "snapshot": record.get("snapshot"), "grant": record.get("grant_sha256"),
+            "lock": record.get("environment_lock_sha256"), "elapsed_ms": int(record["duration_seconds"] * 1000)}
+
+
+def observe(record, plan, expected_grant, detector):
     backend = record.get("backend", {})
     bound = (backend.get("runtime") == "runsc" and backend.get("image") == plan["environment"]["images"][0]["image"]
              and record.get("snapshot") == plan["snapshot"] and record.get("grant_sha256") == expected_grant)
     return {"bound": bound, "closed": record.get("state") == "closed" and record.get("cleanup_confirmed") is True,
-            "outcome": record["outcome"], "exit": record.get("exit_code"), "startup_error": bool(record.get("startup_error"))}
+            "outcome": record["outcome"], "exit": record.get("exit_code"), "startup_error": bool(record.get("startup_error")),
+            "credential_canary": detector.detected}
 
 
 def execute(root, state, grant, rules, planned, nonce):
     started = int(time.time())
-    result = environment.run(root, state, grant, rules["mode"], planned["provision"])
-    provision = observe(result["workload"], planned, planned["environment"]["grant_sha256"])
+    detector = CanaryDetector()
+    result = environment.run(root, state, grant, rules["mode"], planned["provision"], diagnostic_sink=detector.observe)
+    provision = observe(result["workload"], planned, planned["environment"]["grant_sha256"], detector)
     provision["bound"] &= result["identity_observed"] is True
     checks = []
+    receipts = [receipt(result["workload"])]
     if provision == evidence.SUCCESS:
         for check in rules["checks"]:
             observed = hashlib.sha256()
+            detector = CanaryDetector()
             record = sandbox.execute(root, state, grant, Role.REVIEWER, check["argv"],
                                      expected_manifest=planned["manifest"], expected_grant=planned["grant"],
-                                     expected_snapshot=planned["snapshot"], stdout_sink=observed.update)
-            observation = observe(record, planned, planned["grant"])
+                                     expected_snapshot=planned["snapshot"], stdout_sink=observed.update, diagnostic_sink=detector.observe)
+            observation = observe(record, planned, planned["grant"], detector)
+            receipts.append(receipt(record))
             checks.append({"definition": digest(check), "process": observation,
                            "stdout_sha256": "sha256:" + observed.hexdigest()})
             if not observation["closed"]:
                 break
     statement = {"version": 1, "plan": digest(planned), "challenge": nonce, "started": started,
-                 "finished": int(time.time()), "provision": provision, "checks": checks}
-    statement["verdict"] = evidence.evaluate(statement, rules)
+                 "finished": int(time.time()), "provision": provision, "checks": checks, "receipts": receipts}
+    statement["verdict"] = evidence.evaluate(statement, rules, planned)
+    evidence.validate_schema("statement", statement)
     return statement

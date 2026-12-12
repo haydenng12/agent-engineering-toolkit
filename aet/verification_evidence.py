@@ -1,12 +1,17 @@
 """Offline SSHSIG verification and bounded, canonical evidence artifacts."""
 import json
+from functools import lru_cache
+from importlib.resources import files
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
+
+from jsonschema import Draft202012Validator
 
 from contracts import res
 from . import project
@@ -16,10 +21,25 @@ from .transactions import fsync_dir
 
 LIMIT = 2 * 1024 * 1024
 NAMESPACE = "aet.verification.v1"
-SUCCESS = {"bound": True, "closed": True, "outcome": "completed", "exit": 0, "startup_error": False}
+SUCCESS = {"bound": True, "closed": True, "outcome": "completed", "exit": 0, "startup_error": False, "credential_canary": False}
+
+
+@lru_cache(maxsize=2)
+def validator(name):
+    filename = "verification-" + name + "-v1.schema.json"
+    source = Path(__file__).resolve().parents[1] / "schemas" / filename
+    asset = source if source.is_file() else files("aet_schema_data").joinpath(filename)
+    return Draft202012Validator(json.loads(asset.read_text(encoding="utf-8")))
+
+
+def validate_schema(name, value):
+    if not validator(name).is_valid(value):
+        raise res.ContractError("Invalid protected " + name + " schema")
 
 
 def load(path):
+    if path.is_symlink() or not stat.S_ISREG(path.stat().st_mode):
+        raise res.ContractError("Evidence input must be a regular file")
     with path.open("rb") as stream:
         raw = stream.read(LIMIT + 1)
     if len(raw) > LIMIT:
@@ -32,7 +52,15 @@ def load(path):
         return result
 
     try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid)
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid)
+        pending = [(value, 0)]
+        while pending:
+            item, depth = pending.pop()
+            if depth > 48:
+                raise res.ContractError("Verification JSON exceeds depth limit")
+            if isinstance(item, (dict, list)):
+                pending.extend((child, depth + 1) for child in (item.values() if isinstance(item, dict) else item))
+        return value
     except (RecursionError, UnicodeError, json.JSONDecodeError):
         raise res.ContractError("Invalid verification JSON") from None
 
@@ -49,8 +77,8 @@ def challenge(value):
 
 def process(value):
     from .verification import fields
-    fields(value, "bound closed outcome exit startup_error")
-    if any(type(value[k]) is not bool for k in ("bound", "closed", "startup_error")):
+    fields(value, "bound closed outcome exit startup_error credential_canary")
+    if any(type(value[k]) is not bool for k in ("bound", "closed", "startup_error", "credential_canary")):
         raise res.ContractError("Invalid controller observation")
     code = value["exit"]
     if code is not None and (type(code) is not int or not 0 <= code <= 255):
@@ -61,14 +89,14 @@ def process(value):
         raise res.ContractError("Unknown process outcome")
     if (status == "completed" and code != 0) or (status == "failed" and code in (0, None)):
         raise res.ContractError("Contradictory exit status")
-    if not value["bound"] or not value["closed"] or value["startup_error"]:
+    if not value["bound"] or not value["closed"] or value["startup_error"] or value["credential_canary"]:
         return "blocked"
     return {"completed": "passed", "failed": "failed"}.get(status, "blocked")
 
 
-def evaluate(statement, policy):
+def evaluate(statement, policy, planned):
     from .verification import fields
-    fields(statement, "version plan challenge started finished provision checks" +
+    fields(statement, "version plan challenge started finished provision checks receipts" +
            (" verdict" if "verdict" in statement else ""))
     if type(statement["version"]) is not int or statement["version"] != 1:
         raise res.ContractError("Unsupported evidence version")
@@ -80,6 +108,34 @@ def evaluate(statement, policy):
     checks = statement["checks"]
     if not isinstance(checks, list) or len(checks) > len(policy["checks"]):
         raise res.ContractError("Invalid observed check set")
+    receipts = statement["receipts"]
+    if not isinstance(receipts, list) or len(receipts) != 1 + len(checks):
+        raise res.ContractError("Missing or extra workload receipts")
+    seen = set()
+    for index, receipt in enumerate(receipts):
+        fields(receipt, "run image runtime snapshot grant lock elapsed_ms")
+        run = receipt["run"]
+        if not isinstance(run, str) or not re.fullmatch(r"aet-[a-f0-9]{32}", run) or run in seen:
+            raise res.ContractError("Invalid or reused workload receipt")
+        seen.add(run)
+        if type(receipt["elapsed_ms"]) is not int or receipt["elapsed_ms"] < 0:
+            raise res.ContractError("Invalid observed duration")
+        for field in ("image", "snapshot", "grant", "lock"):
+            if receipt[field] is not None:
+                require_digest(receipt[field])
+        if receipt["runtime"] not in (None, "runsc"):
+            raise res.ContractError("Unapproved runtime")
+        if index:
+            fields(checks[index-1], "definition process stdout_sha256")
+        observation = statement["provision"] if index == 0 else checks[index-1]["process"]
+        process(observation)
+        if observation["bound"]:
+            lock = planned["environment"]
+            required = {"image": lock["images"][0]["image"], "runtime": "runsc", "snapshot": planned["snapshot"],
+                        "grant": lock["grant_sha256"] if index == 0 else planned["grant"],
+                        "lock": lock["lock_sha256"] if index == 0 else None}
+            if any(receipt[k] != v for k, v in required.items()):
+                raise res.ContractError("Observed workload bindings disagree with approved plan")
     if provision != "passed":
         if checks:
             raise res.ContractError("Checks recorded after failed provisioning")
@@ -134,9 +190,12 @@ def verify(bundle, planned, policy, nonce, signers, now=None):
                project.json_bytes(statement))
     if not isinstance(statement, dict) or "verdict" not in statement:
         raise res.ContractError("Missing final verdict")
-    verdict = evaluate(statement, policy)
-    if (planned.get("policy") != digest(policy) or statement["plan"] != digest(planned)
-            or statement["challenge"] != challenge(nonce) or statement["verdict"] != verdict):
+    if (not isinstance(planned, dict) or planned.get("policy") != digest(policy)
+            or statement.get("plan") != digest(planned) or statement.get("challenge") != challenge(nonce)):
+        raise res.ContractError("Evidence disagrees with external expectations")
+    validate_schema("statement", statement)
+    verdict = evaluate(statement, policy, planned)
+    if statement["verdict"] != verdict:
         raise res.ContractError("Evidence disagrees with external expectations")
     current = int(time.time()) if now is None else now
     if not statement["finished"] <= current <= statement["started"] + policy["max_age"]:
@@ -145,7 +204,7 @@ def verify(bundle, planned, policy, nonce, signers, now=None):
             "plan": statement["plan"], "challenge": nonce, "checks_observed": len(statement["checks"])}
 
 
-def publish(directory, bundle):
+def publish(directory, bundle, filename="evidence.json"):
     raw = project.json_bytes(bundle)
     if len(raw) > LIMIT:
         raise res.ContractError("Evidence exceeds size limit")
@@ -161,9 +220,9 @@ def publish(directory, bundle):
             raise
     try:
         if os.name == "nt":
-            os.rename(temp, directory / "evidence.json")
+            os.rename(temp, directory / filename)
         else:
-            os.link(temp, directory / "evidence.json")
+            os.link(temp, directory / filename)
         fsync_dir(directory)
     finally:
         temp.unlink(missing_ok=True)

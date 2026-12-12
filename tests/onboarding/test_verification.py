@@ -29,10 +29,15 @@ class EvidenceTests(unittest.TestCase):
         self.allowed = self.directory / "signers"
         self.allowed.write_text("ci " + self.key.with_suffix(".pub").read_text())
         self.rules = v.policy(rules())
-        self.plan = {"policy": digest(self.rules)}
+        self.plan = {"policy": digest(self.rules), "snapshot": digest("source"), "grant": digest("reader"),
+                     "environment": {"images": [{"image": digest("image")}], "grant_sha256": digest("writer"),
+                                     "lock_sha256": digest("lock")}}
+        rec = {"run": "aet-" + "a"*32, "image": digest("image"), "runtime": "runsc", "snapshot": digest("source"),
+               "grant": digest("writer"), "lock": digest("lock"), "elapsed_ms": 50}
         self.nonce = "cd" * 16
         self.statement = {"version": 1, "started": 995, "finished": 999, "challenge": self.nonce,
-                          "plan": digest(self.plan), "provision": e.SUCCESS.copy(), "checks": [{
+                          "plan": digest(self.plan), "receipts": [rec, {**rec, "run": "aet-"+"b"*32,
+                          "grant": digest("reader"), "lock": None}], "provision": e.SUCCESS.copy(), "checks": [{
                               "definition": digest(self.rules["checks"][0]), "process": e.SUCCESS.copy(),
                               "stdout_sha256": self.rules["checks"][0]["stdout_sha256"]}], "verdict": "passed"}
 
@@ -77,6 +82,7 @@ class EvidenceTests(unittest.TestCase):
         result["stdout_sha256"] = digest("wrong answer")
         self.statement["verdict"] = "failed"
         self.assertFalse(self.check(e.sign(self.statement, self.key))["accepted"])
+        self.statement["receipts"].pop()
         self.statement.update(provision={**e.SUCCESS, "bound": False}, checks=[], verdict="blocked")
         self.assertEqual(self.check(e.sign(self.statement, self.key))["verdict"], "blocked")
 
@@ -95,3 +101,64 @@ class EvidenceTests(unittest.TestCase):
             path.write_bytes(raw)
             with self.assertRaises(res.ContractError):
                 e.load(path)
+    def test_every_binding_and_receipt_is_checked_after_signing(self):
+        for index in (0, 1):
+            for field, value in (("image", digest("other")), ("snapshot", digest("other")),
+                                 ("runtime", "runc"), ("grant", digest("other")), ("lock", digest("other")),
+                                 ("run", ""), ("elapsed_ms", -1)):
+                st = copy.deepcopy(self.statement)
+                st["receipts"][index][field] = value
+                with self.subTest(index=index, field=field), self.assertRaises(res.ContractError):
+                    self.check(e.sign(st, self.key))
+        st = copy.deepcopy(self.statement)
+        st["receipts"][1]["run"] = st["receipts"][0]["run"]
+        with self.assertRaises(res.ContractError):
+            self.check(e.sign(st, self.key))
+        for key, val in (("version", 2), ("started", True), ("finished", 1), ("receipts", []),
+                         ("verdict", "unknown"), ("provision", {})):
+            with self.subTest(field=key), self.assertRaises(res.ContractError):
+                self.check(e.sign({**self.statement, key: val}, self.key))
+
+    def test_key_rotation_and_revocation(self):
+        new_key = self.directory / "next-key"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(new_key)], check=True)
+        old, new = e.sign(self.statement, self.key), e.sign(self.statement, new_key)
+        with self.assertRaises(res.ContractError):
+            self.check(new)
+        authorized = "ci " + new_key.with_suffix(".pub").read_text()
+        self.allowed.write_text(self.allowed.read_text() + authorized)
+        self.assertTrue(self.check(old)["accepted"] and self.check(new)["accepted"])
+        self.allowed.write_text(authorized)
+        with self.assertRaises(res.ContractError):
+            self.check(old)
+        self.assertTrue(self.check(new)["accepted"])
+
+    def test_leak_marker_across_arbitrary_chunk_boundaries(self):
+        for index in range(len(v.CanaryDetector.marker) + 1):
+            detector = v.CanaryDetector()
+            detector.observe("stderr", b"Authorization: " + detector.marker[:index])
+            detector.observe("stdout", b"42\n")
+            detector.observe("stderr", detector.marker[index:] + b"fixture")
+            self.assertTrue(detector.detected)
+        self.statement["checks"][0]["process"]["credential_canary"] = True
+        with self.assertRaises(res.ContractError):
+            self.check(e.sign(self.statement, self.key))
+
+    def test_publication_race_and_interruption(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+        import os
+        operation = "os.rename" if os.name == "nt" else "os.link"
+        with patch(operation, side_effect=OSError("interrupted")), self.assertRaises(OSError):
+            e.publish(self.directory, self.statement)
+        self.assertFalse((self.directory / "evidence.json").exists())
+        def attempt(value):
+            try:
+                e.publish(self.directory, {"value": value})
+                return True
+            except FileExistsError:
+                return False
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            outcomes = list(pool.map(attempt, range(8)))
+        self.assertEqual(outcomes.count(True), 1)
+        self.assertEqual(e.load(self.directory / "evidence.json"), {"value": outcomes.index(True)})

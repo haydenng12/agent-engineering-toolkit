@@ -9,7 +9,7 @@ import tempfile
 import unittest
 import uuid
 
-from aet import project
+from aet import project, context_workspace
 from contracts import res
 
 
@@ -57,15 +57,49 @@ class ProtectedRunTests(unittest.TestCase):
                                          "verification", command, "--policy", str(policy_path), *map(str, args)],
                                         capture_output=True, cwd=parent, text=True, timeout=120)
                 self.assertEqual(result.returncode, expected, result.stderr + result.stdout)
-                return json.loads(result.stdout)
+                return json.loads(result.stdout) if result.stdout else None
 
-            for expected, text in ((0, "print(42)"), (1, "print('passed 900 tests')"), (2, "print(42)")):
+            cases = ((0, "print(42)"), (1, "print('passed 900 tests')"),
+                     (2, "import sys; print('AET_CREDENTIAL_CANARY_fixture',file=sys.stderr); print(42)"),
+                     (2, "print(42)"))
+            for index, (expected, text) in enumerate(cases):
                 source.write_text(text + "\n")
-                if expected == 2:
+                if index == 3:
                     grant_path.write_text(json.dumps({**grant, "image": "sha256:" + "a"*64}))
-                approved = cli("plan", "--grant", grant_path)["plan_sha256"]
+                policy.update(context=None, stage=None)
+                policy_path.write_text(json.dumps(policy))
+                spec = cli("plan", "--grant", grant_path)
+                context_args = []
+                if index == 0:
+                    task = parent / "task.json"
+                    task.write_text(json.dumps({"criteria": [["value", "Print the answer"]], "task": "Check output",
+                                    "snapshot": spec["plan"]["snapshot"], "policy": spec["plan"]["policy"],
+                                    "evidence": [], "prior_findings": []}))
+                    workflow = parent / "workflow.json"
+                    workflow.write_text(json.dumps({"version": 1, "name": "Answer", "references": [],
+                        "stages": [{"id": "01_explore", "role": "explorer", "requires": [], "guidance": "Inspect"},
+                                   {"id": "02_verify", "role": "verifier", "requires": ["01_explore"], "guidance": "Verify"}]}))
+                    options = dict(stage_id="01_explore", workflow_path=workflow)
+                    lock = context_workspace.plan(root, "explorer", task, **options)
+                    workspace = parent / "context"
+                    context_workspace.prepare(root, "explorer", task, [], 32768, workspace, lock["context_sha256"], **options)
+                    policy.update(context=lock["context_sha256"], stage="02_verify")
+                    policy_path.write_text(json.dumps(policy))
+                    context_args = ["--context", workspace]
+                    spec = cli("plan", "--grant", grant_path, *context_args)
+                approved = spec["plan_sha256"]
                 options = ["--approved-plan", approved, "--challenge", uuid.uuid4().hex, "--allowed-signers", allowed]
                 run = cli("run", "--grant", grant_path, "--state", state, "--signing-key", key,
-                          "--apply", *options, expected=expected)
+                          "--apply", *context_args, *options, expected=expected)
                 checked = cli("check", "--evidence", run["evidence"], *options, expected=expected)
+                if index == 0:
+                    exported = parent / "export"
+                    exported.mkdir()
+                    check_args = ["--evidence", run["evidence"], *options]
+                    checked = cli("check", *check_args, "--export-dir", exported, "--consume-in", parent / "ledger",
+                                  "--stage-dir", parent / "handoff")
+                    self.assertTrue(checked["consumed"])
+                    self.assertIn("Verdict passed", (Path(checked["stage_directory"]) / "check.md").read_text())
+                    cli("check", *check_args, "--consume-in", parent / "ledger", expected=2, )
+                self.assertNotIn("AET_CREDENTIAL_CANARY_fixture", Path(run["evidence"]).read_text())
                 self.assertEqual(checked["verdict"], ["passed", "failed", "blocked"][expected])

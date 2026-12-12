@@ -1,0 +1,86 @@
+name: Protected AET decision
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Full candidate commit in the configured project
+        required: true
+      approved_plan:
+        description: Independently approved Phase 1E plan digest
+        required: true
+      challenge:
+        description: Fresh challenge issued by the external gate
+        required: true
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref_protected && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && toJSON(github.event.repository.private) == 'false'
+    environment: protected-verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: authority
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: haydenng12/agent-engineering-toolkit
+          ref: ${{ vars.AET_CONTROLLER_COMMIT }}
+          persist-credentials: false
+          path: controller
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install approved controller and qualify infrastructure inputs
+        env:
+          CONTROLLER: ${{ vars.AET_CONTROLLER_COMMIT }}
+          RUNSC_SHA256: ${{ vars.AET_RUNSC_SHA256 }}
+          IMAGE: ${{ vars.AET_IMAGE_BY_DIGEST }}
+        run: |
+          set -eu
+          [[ "$CONTROLLER" =~ ^[a-f0-9]{40}$ && "$(git -C controller rev-parse HEAD)" == "$CONTROLLER" ]]
+          [[ "$IMAGE" =~ @sha256:[a-f0-9]{64}$ && "$RUNSC_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          python -m pip install --require-hashes --only-binary=:all: -r controller/requirements-runtime.lock -r controller/requirements-build.lock
+          python -m pip install --no-deps --no-build-isolation ./controller
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --max-time 120 -o gvisor.tar.bz2 https://storage.googleapis.com/gvisor/releases/release/20261130.0/x86_64/gvisor.tar.bz2
+          echo "$RUNSC_SHA256  gvisor.tar.bz2" | sha256sum -c -
+          sudo tar -xjf gvisor.tar.bz2 -C /usr/local/bin
+          sudo runsc install -- --systemd-cgroup=true
+          sudo systemctl restart docker
+          docker pull "$IMAGE"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ vars.AET_CANDIDATE_REPOSITORY }}
+          ref: ${{ inputs.candidate }}
+          persist-credentials: false
+          submodules: false
+          lfs: false
+          path: candidate
+      - name: Execute and independently check approved policy
+        env:
+          EXPECTED_COMMIT: ${{ inputs.candidate }}
+          APPROVAL: ${{ inputs.approved_plan }}
+          CHALLENGE: ${{ inputs.challenge }}
+          SIGNING_KEY: ${{ secrets.AET_TESTED_CONTROLLER_KEY }}
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          candidate="$GITHUB_WORKSPACE/candidate"
+          authority="$GITHUB_WORKSPACE/authority/verification"
+          [[ "$EXPECTED_COMMIT" =~ ^[a-f0-9]{40}$ && "$(git -C "$candidate" rev-parse HEAD)" == "$EXPECTED_COMMIT" ]]
+          [[ "$APPROVAL" =~ ^sha256:[a-f0-9]{64}$ && "$CHALLENGE" =~ ^[a-f0-9]{32,64}$ ]]
+          key=$(mktemp)
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          unset SIGNING_KEY
+          ctl=(python -I -m aet.cli --project "$candidate" verification)
+          common=(--policy "$authority/policy.json" --approved-plan "$APPROVAL" --challenge "$CHALLENGE" --allowed-signers "$authority/allowed_signers")
+          context=()
+          if [[ -d "$authority/context" ]]; then context=(--context "$authority/context"); fi
+          "${ctl[@]}" run "${common[@]}" "${context[@]}" --grant "$authority/grant.json" --apply --state "$RUNNER_TEMP/runs" --signing-key "$key"
+          "${ctl[@]}" check "${common[@]}" --evidence "$RUNNER_TEMP/runs/verification-$CHALLENGE/evidence.json"
