@@ -166,7 +166,7 @@ class Docker:
         except (OSError,ValueError,subprocess.TimeoutExpired):
             return False
 
-def assert_config(info,grant,snapshot,interactive=False,network="none",entrypoint=ENTRY):
+def assert_config(info,grant,snapshot,interactive=False,network="none",entrypoint=ENTRY,environment=None):
     """Inspect effective Docker configuration before starting any workload."""
     h,c=info["HostConfig"],info["Config"]
     if (info.get("Image")!=grant.image or c.get("User")!=f"{UID}:{UID}" or

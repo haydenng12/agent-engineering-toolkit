@@ -90,7 +90,7 @@ def start(backend,run,grant,services,remaining,watchdog,diagnostic_sink=None,att
         args=sb.create_args(name,g,None,argv,network=network,entrypoint=entry,environment=environment)
         backend.require(args,timeout=min(15,remaining()))
         info=backend.inspect(name,timeout=min(10,remaining()))
-        sb.assert_config(info,g,None,network=network,entrypoint=entry)
+        sb.assert_config(info,g,None,network=network,entrypoint=entry,environment=environment)
         if diagnostic_sink is None:
             backend.require(["start",name],timeout=min(10,remaining()))
             if not backend.inspect(name,timeout=min(10,remaining()))["State"]["Running"]:
