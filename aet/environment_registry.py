@@ -4,6 +4,10 @@ An image profile is an explicit trust grant, not an inference from a candidate
 Compose file. No arbitrary Docker arguments or environment inherited.
 """
 import re
+import base64
+import hashlib
+import hmac
+import json
 from urllib.parse import urlsplit
 from contracts import res
 from . import sandbox_policy as sp
@@ -26,7 +30,7 @@ def parse(raw):
         if not argv[0].startswith("/") or "{" in argv[0] or "}" in argv[0]:
             raise res.ContractError("Profile requires absolute fixed executable")
         for arg in argv[1:]:
-            if "{" in arg.replace("{port}","").replace("{password}","") or "}" in arg.replace("{port}","").replace("{password}",""):
+            if "{" in arg.replace("{port}","").replace("{password}","").replace("{run_secret}","").replace("{anon_key}","") or "}" in arg.replace("{port}","").replace("{password}","").replace("{run_secret}","").replace("{anon_key}",""):
                 raise res.ContractError("Unsupported service argument placeholder")
         require_int(p["port"],"profile port",1024,65535)
         probe=p["probe"]
@@ -43,7 +47,7 @@ def parse(raw):
             if not isinstance(entry["variable"],str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}",entry["variable"]) or entry["variable"] in {"PATH","HOME","TMPDIR","LD_PRELOAD","LD_LIBRARY_PATH","PYTHONPATH","NODE_OPTIONS","BASH_ENV","ENV","PYTHONHOME"} or entry["variable"].startswith(("DOCKER_","GIT_","AWS_","PIP_","UV_","NPM_","YARN_","POETRY_")):
                 raise res.ContractError("Unsafe binding variable")
             require_text(entry["value"],"binding template",512)
-            if "{" in entry["value"].replace("{port}","").replace("{password}","") or "}" in entry["value"].replace("{port}","").replace("{password}",""):
+            if "{" in entry["value"].replace("{port}","").replace("{password}","").replace("{run_secret}","").replace("{anon_key}","") or "}" in entry["value"].replace("{port}","").replace("{password}","").replace("{run_secret}","").replace("{anon_key}",""):
                 raise res.ContractError("Unsupported binding placeholder")
         resources=p["resources"]
         if not isinstance(resources,dict) or set(resources)!=set(KEYS):
@@ -57,5 +61,13 @@ def load(path,root):
     if path is None:return {}
     with sp.external_path(path,root).open("rb") as f:return parse(f.read(res.MAX_BYTES+1))
 
-def render(value,port,password):
-    return value.replace("{port}",str(port)).replace("{password}",password)
+def anon_key(secret):
+    def b64(raw):return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    payload=b64(b'{"alg":"HS256","typ":"JWT"}')+"."+b64(b'{"role":"anon","iss":"supabase","exp":4102444800}')
+    return payload+"."+b64(hmac.new(secret.encode(),payload.encode(),hashlib.sha256).digest())
+
+def render(value,port,password,run_secret=None):
+    value=value.replace("{port}",str(port)).replace("{password}",password)
+    if run_secret is not None:
+        value=value.replace("{run_secret}",run_secret).replace("{anon_key}",anon_key(run_secret))
+    return value

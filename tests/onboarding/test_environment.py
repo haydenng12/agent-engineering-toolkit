@@ -197,6 +197,8 @@ class EnvironmentPlanTests(ProjectFixture,unittest.TestCase):
                     ("resources",{**profile["resources"],"disk_mib":512})):
             with self.assertRaises(res.ContractError):registry(doc({**profile,k:v}))
         self.assertEqual(render("http://x:{port}/{password}",18080,"test"),"http://x:18080/test")
+        self.assertEqual(render("{run_secret}",18080,"test","shared"),"shared")
+        self.assertEqual(len(render("{anon_key}",18080,"test","shared").split(".")),3)
         path=self.parent/"registry.json";path.write_bytes(doc(profile))
         self.assertEqual(load(path,self.root)[image],profile)
         with self.assertRaises(res.ContractError):load(self.root/"registry.json",self.root)

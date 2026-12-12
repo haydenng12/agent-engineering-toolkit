@@ -66,11 +66,15 @@ def plan(root,grant,mode,topology="local",registry=None):
     bindings=set()
     declared=[]
     for s in ordered_services(env["services"],selected):
-        if s["adapter"]=="compose":
+        if s["adapter"] in ("compose","supabase"):
             if topology!="sidecars" or s["config"] not in grant.files or s["image"] is not None or s["bindings"] or s["secret_refs"] or s["readiness"] is not None or s["lifecycle"]!="per-run":
                 raise res.ContractError("Unsupported Compose group declaration")
             from .environment_compose import expand
             children=expand(project.read_bytes(root,s["config"],65536),s["id"],grant.image,registry)
+            if s["adapter"]=="supabase":
+                required={s["id"]+"-"+name for name in ("db","auth","rest","gateway")}
+                if not required<={c["id"] for c in children} or any(c["adapter"]!="docker" for c in children):
+                    raise res.ContractError("Supabase requires approved db/auth/rest/gateway image profiles")
             declared.extend(ordered_services(children,{c["id"] for c in children}))
         else:declared.append(s)
     if len({s["id"] for s in declared})!=len(declared):raise res.ContractError("Expanded service identity collision")

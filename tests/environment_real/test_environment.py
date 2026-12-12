@@ -192,7 +192,7 @@ else: raise AssertionError('expected 503')
             "readiness":None,"lifecycle":"per-run","secret_refs":[],"bindings":[]}]
         bundle["policy"]["environment_allowlist"]["value"]=["SERVICE_URL","HTTP_MOCK_URL"]
         for c in bundle["verification"]["checks"]["value"]:
-            c["command"]={"cwd":"app","argv":["python","task.py"],"timeout_seconds":30};c["runtime_ids"]=[];c["service_ids"]=["stack"]
+            c["command"]={"cwd":"app","argv":["python","task.py"],"timeout_seconds":30};c["runtime_ids"]=[];c["service_ids"]=["stack"] if c["id"]=="integration" else []
         grant=dataclasses.replace(self.grant,files=("app/task.py","app/compose.json","app/mock.json"))
         with patch("aet.environment.project.load",return_value=bundle):
             spec=e.plan(self.root,grant,"full","sidecars",registry)

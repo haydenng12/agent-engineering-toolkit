@@ -30,6 +30,7 @@ def allocation(grant,services):
 def descriptors(services):
     result=[]
     ports=set()
+    run_secret=secrets.token_hex(32)
     for index,s in enumerate(services):
         if s["adapter"] in KINDS:
             port=s["profile"]["port"] if s["adapter"]=="docker" else 16000+index
@@ -37,7 +38,11 @@ def descriptors(services):
             ports.add(port)
             desc={"id":s["id"],"kind":s["adapter"],"port":port,
                   "password":secrets.token_hex(24),"routes":s.get("routes",[])}
-            if s["adapter"]=="docker":desc["profile"]=s["profile"]
+            if s["adapter"]=="docker":
+                desc["profile"]=s["profile"]
+                desc["run_secret"]=run_secret
+                from .environment_registry import render
+                desc["bindings"]={k:render(v["value"],port,desc["password"],run_secret) for k,v in s["profile"]["bindings"].items()}
             result.append(desc)
     return result
 
@@ -72,7 +77,7 @@ def start(backend,run,grant,services,remaining,watchdog):
         if s["kind"]=="docker":
             from .environment_registry import render
             backend.info(g,timeout=min(15,remaining()))
-            argv=[render(a,s["port"],s["password"]) for a in s["profile"]["argv"]]
+            argv=[render(a,s["port"],s["password"],s["run_secret"]) for a in s["profile"]["argv"]]
             entry=argv[0]
         else:argv=[sb.ENTRY,"-I","-S","-c",source+"\nmain()\n",json.dumps(s)]
         args=sb.create_args(name,g,None,argv,network=network,entrypoint=entry)

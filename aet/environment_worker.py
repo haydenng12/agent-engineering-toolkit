@@ -160,7 +160,7 @@ def main(raw):
                             if time.monotonic()>=until:raise
                             time.sleep(.15)
                     for b in s["bindings"]:
-                        value=profile["bindings"][b["output"]]["value"].replace("{port}",str(port)).replace("{password}",password)
+                        value=details["bindings"][b["output"]]
                         bind(s,b["output"],value)
                 elif kind=="http-mock":
                     import urllib.request
