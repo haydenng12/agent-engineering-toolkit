@@ -57,6 +57,13 @@ def main(argv=None):
     exploration.add_argument("operation",choices=["plan","import"])
     exploration.add_argument("--result",type=Path)
     exploration.add_argument("--apply",action="store_true")
+    sandbox=sub.add_parser("sandbox",help="Offline, operator-approved Linux Docker sandbox")
+    sandbox.add_argument("operation",choices=["doctor","run","recover"])
+    sandbox.add_argument("--state",type=Path,required=True)
+    sandbox.add_argument("--grant",type=Path)
+    sandbox.add_argument("--role",choices=["implementer","reviewer","explorer"],default="explorer")
+    sandbox.add_argument("--apply",action="store_true")
+    sandbox.add_argument("--command-json",help="Explicit operator-approved argv as JSON")
     sub.add_parser("validate")
     recovery=sub.add_parser("recover")
     recovery.add_argument("--apply",action="store_true")
@@ -134,6 +141,28 @@ def main(argv=None):
                 if args.result is None:
                     raise res.ContractError("Explore import requires --result")
                 result=exploration.import_result(root,exploration.load_result(args.result),apply=args.apply)
+        elif args.action=="sandbox":
+            from . import sandbox, sandbox_policy
+            from .harness import Role
+            root=project.root_path(root)
+            if args.operation=="recover":
+                result=sandbox.recover(root,args.state,apply=args.apply)
+                result["clean"]=all(r["cleanup_confirmed"] for r in result["runs"])
+            else:
+                if args.grant is None:
+                    raise res.ContractError("Sandbox requires external --grant")
+                grant=sandbox_policy.load(args.grant,root)
+                role=Role(args.role)
+                if args.operation=="doctor":
+                    effective=sandbox_policy.effective(grant,project.load(root),role)
+                    state=sandbox.init_state(root,args.state)
+                    result={"backend":sandbox.Docker(state).info(effective),"authorized":False,
+                            "live_harness":False,"network":"none"}
+                else:
+                    if not args.apply or args.command_json is None:
+                        raise res.ContractError("Sandbox run requires --apply and explicit --command-json")
+                    result=sandbox.execute(root,args.state,grant,role,json.loads(args.command_json))
+                    result["clean"]=result["outcome"]=="completed" and result["cleanup_confirmed"]
         elif args.action=="recover":
             result=transactions.recover(root,apply=args.apply)
         elif args.action=="configure":
