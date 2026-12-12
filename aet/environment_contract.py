@@ -1,0 +1,86 @@
+"""Versioned environment identity and capability negotiation.
+
+No backend or service grants are imported from a candidate. Phase 1E can
+consume the lock and observations, not trust a candidate's successful exit.
+"""
+from dataclasses import asdict, dataclass
+from importlib.resources import files
+from typing import Protocol
+import json
+from contracts import res
+from . import project
+
+VERSION=1
+CODE=("environment.py","environment_contract.py","environment_backend.py",
+      "environment_worker.py","environment_service_worker.py","environment_mock_worker.py",
+      "environment_sidecars.py","environment_registry.py","environment_compose.py","environment_mock.py",
+      "sandbox.py","sandbox_policy.py","sandbox_watchdog.py","sandbox_host.py","service_broker.py","adapters.py")
+
+def digest(value):
+    return "sha256:"+project.digest(project.json_bytes(value))
+
+@dataclass(frozen=True)
+class Capabilities:
+    backend:str
+    runtimes:tuple
+    topologies:tuple
+    network_modes:tuple=("offline",)
+    storage_modes:tuple=("ephemeral",)
+    functional_probe:bool=True
+
+class Backend(Protocol):
+    def capabilities(self)->Capabilities:...
+    def execute(self,root,state,grant,spec,diagnostic_sink=None)->dict:...
+
+def requirements(spec):
+    return {"runtime":spec["runtime"],"topology":spec["topology"],
+            "network":"offline","storage":"ephemeral","functional_probe":True}
+
+def negotiate(spec,caps):
+    r=requirements(spec)
+    if (r["runtime"] not in caps.runtimes or r["topology"] not in caps.topologies
+            or r["network"] not in caps.network_modes or r["storage"] not in caps.storage_modes
+            or not caps.functional_probe):
+        raise res.ContractError("Environment backend lacks required capabilities")
+    # The current runsc backend does not support shared network sidecars.
+    if r["runtime"]=="runsc" and r["topology"]=="sidecars":
+        raise res.ContractError("gVisor sidecar topology is not qualified")
+    return {"backend":caps.backend,"requirements":r,"authorized":False}
+
+def lock(spec,grant,caps):
+    negotiated=negotiate(spec,caps)
+    images=[{"service":"workload","image":spec["image"],"provenance":"operator-approved local image ID"}]
+    for service in spec["services"]:
+        images.append({"service":service["id"],"image":service.get("image") or spec["image"],
+                       "provenance":"operator-approved local image ID"})
+    # Hash executable controller/worker implementation as well as selected data.
+    code={name:"sha256:"+project.digest(files("aet").joinpath(name).read_bytes()) for name in CODE}
+    result={"version":VERSION,"requirements":negotiated["requirements"],"backend":caps.backend,
+            "manifest_sha256":spec["manifest_sha256"],"grant_sha256":spec["grant_sha256"],
+            "snapshot_sha256":spec["snapshot_sha256"],"images":images,
+            "runtime_inputs":spec["runtimes"],"services_sha256":digest(spec["services"]),
+            "commands_sha256":digest(spec["steps"]),"resources":asdict(grant),
+            "implementation":code,"provenance":{"image_publisher":"unverified",
+                "dependency_origin":"bound to approved image and lockfiles; not independently attested",
+                "verification":"candidate-owned"}}
+    return {**result,"lock_sha256":digest(result)}
+
+def validate_lock(value):
+    if not isinstance(value,dict) or type(value.get("version")) is not int or value.get("version")!=VERSION or value.get("lock_sha256")!=digest({k:v for k,v in value.items() if k!="lock_sha256"}):
+        raise res.ContractError("Invalid environment lock identity")
+    return value
+
+def observation(spec,outcome):
+    validate_lock(spec["environment_lock"])
+    status=outcome.get("outcome")
+    clean=status=="completed" and outcome.get("cleanup_confirmed") is True
+    # A completed run must match the approved staged snapshot, effective grant
+    # and actual observed backend identity. Older test doubles may not attest.
+    bound=(outcome.get("snapshot")==spec["snapshot_sha256"] and
+           outcome.get("grant_sha256")==spec["grant_sha256"] and
+           outcome.get("backend",{}).get("image")==spec["image"] and
+           outcome.get("backend",{}).get("runtime")==spec["runtime"])
+    return {"version":VERSION,"environment_lock_sha256":spec["environment_lock"]["lock_sha256"],
+            "plan_sha256":spec["plan_sha256"],"workload":outcome,"clean":clean,
+            "identity_observed":bound,"authorized":False,
+            "evidence":"candidate-owned checks; not protected verification"}

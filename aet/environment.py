@@ -44,7 +44,10 @@ def ordered_services(services,selected):
 def digest(value):
     return "sha256:"+project.digest(project.json_bytes(value))
 
-def plan(root,grant,mode,topology="local",registry=None):
+def plan(root,grant,mode,topology="local",registry=None,*,backend=None):
+    from .environment_backend import DockerBackend
+    from .environment_contract import lock
+    backend=backend or DockerBackend()
     from .environment_registry import load
     registry=load(registry,project.root_path(root))
     if topology not in ("local","sidecars"):raise res.ContractError("Unknown topology")
@@ -65,6 +68,7 @@ def plan(root,grant,mode,topology="local",registry=None):
     services=[]
     bindings=set()
     declared=[]
+    groups={}
     for s in ordered_services(env["services"],selected):
         if s["adapter"] in ("compose","supabase"):
             if topology!="sidecars" or s["config"] not in grant.files or s["image"] is not None or s["bindings"] or s["secret_refs"] or s["readiness"] is not None or s["lifecycle"]!="per-run":
@@ -75,10 +79,15 @@ def plan(root,grant,mode,topology="local",registry=None):
                 required={s["id"]+"-"+name for name in ("db","auth","rest","gateway")}
                 if not required<={c["id"] for c in children} or any(c["adapter"]!="docker" for c in children):
                     raise res.ContractError("Supabase requires approved db/auth/rest/gateway image profiles")
-            declared.extend(ordered_services(children,{c["id"] for c in children}))
-        else:declared.append(s)
+            groups[s["id"]]=[c["id"] for c in children]
+            for child in children:
+                child["depends_on"]+=s["depends_on"]
+            declared.extend(children)
+        else:declared.append(dict(s))
+    for child in declared:
+        child["depends_on"]=sorted({member for dep in child["depends_on"] for member in groups.get(dep,[dep])})
     if len({s["id"] for s in declared})!=len(declared):raise res.ContractError("Expanded service identity collision")
-    for s in declared:
+    for s in ordered_services(declared,{s["id"] for s in declared}):
         kind=s["adapter"]
         profile=registry.get(s["image"]) if kind=="docker" and topology=="sidecars" else None
         if (kind not in SUPPORTED and profile is None) or s["lifecycle"]!="per-run" or (profile is None and s["image"] not in (None,grant.image)) or s["secret_refs"] or (s["config"] is not None and not (kind=="http-mock")):
@@ -148,28 +157,18 @@ def plan(root,grant,mode,topology="local",registry=None):
     result={"version":1,"topology":topology,"mode":mode,"manifest_sha256":digest(bundle),"grant_sha256":digest(asdict(grant)),
             "source":source,"snapshot_sha256":digest(source),"runtimes":runtimes,"services":services,"steps":steps,
             "seconds":grant.seconds,"image":grant.image,"runtime":grant.runtime}
+    result["environment_lock"]=lock(result,grant,backend.capabilities())
     if len(project.json_bytes(result))>MAX_PLAN:
         raise res.ContractError("Environment plan too large")
     return {**result,"plan_sha256":digest(result),"authorized":False}
 
-def run(root,state,grant,mode,approved_digest,topology="local",registry=None,*,diagnostic_sink=None):
+def run(root,state,grant,mode,approved_digest,topology="local",registry=None,*,diagnostic_sink=None,backend=None):
+    from .environment_backend import DockerBackend
+    from .environment_contract import observation
     require_digest(approved_digest)
-    spec=plan(root,grant,mode,topology,registry)
+    backend=backend or DockerBackend()
+    spec=plan(root,grant,mode,topology,registry,backend=backend)
     if spec["plan_sha256"]!=approved_digest:
         raise res.ContractError("Environment plan changed or approval mismatch")
-    # Encode bounded arguments rather than interpolating a shell command.
-    runner=files("aet").joinpath("environment_mock_worker.py").read_text(encoding="utf-8")+"\n"+files("aet").joinpath("environment_worker.py").read_text(encoding="utf-8")
-    def make_argv(descriptors):
-        payload=base64.b64encode((runner+"\nmain("+repr(json.dumps({**spec,"sidecar_connections":descriptors},ensure_ascii=True))+")\n").encode()).decode()
-        argv=["/usr/local/bin/python","-I","-S","-c",
-              "import base64,sys;exec(compile(base64.b64decode(''.join(sys.argv[1:])), '<aet-environment>', 'exec'))"]
-        argv.extend(payload[i:i+4000] for i in range(0,len(payload),4000))
-        return argv
-    extra={}
-    if diagnostic_sink is not None:extra["diagnostic_sink"]=diagnostic_sink
-    if topology=="sidecars" and any(s["adapter"]!="sqlite" for s in spec["services"]):
-        extra.update(sidecars=spec["services"],argv_factory=make_argv)
-    outcome=sandbox.execute(root,state,grant,Role.IMPLEMENTER,make_argv([]),expected_manifest=spec["manifest_sha256"],expected_grant=spec["grant_sha256"],expected_snapshot=spec["snapshot_sha256"],**extra)
-    return {"plan_sha256":approved_digest,"workload":outcome,
-            "clean":outcome["outcome"]=="completed" and outcome["cleanup_confirmed"],
-            "authorized":False,"evidence":"candidate-owned checks; not protected verification"}
+    outcome=backend.execute(root,state,grant,spec,diagnostic_sink)
+    return observation(spec,outcome)

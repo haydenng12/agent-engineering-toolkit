@@ -20,7 +20,7 @@ def parse(raw):
         raise res.ContractError("Invalid service image registry")
     result={}
     for p in doc["profiles"]:
-        if not isinstance(p,dict) or not {"image","argv","port","probe","bindings","resources"}<=set(p) or set(p)-{"image","argv","port","probe","bindings","resources","environment"}:
+        if not isinstance(p,dict) or not {"image","argv","port","probe","bindings","resources"}<=set(p) or set(p)-{"image","argv","port","probe","bindings","resources","environment","references"}:
             raise res.ContractError("Invalid image profile")
         image=p["image"]
         if not isinstance(image,str) or not re.fullmatch(r"sha256:[a-f0-9]{64}",image) or image in result:
@@ -33,11 +33,19 @@ def parse(raw):
             if "{" in arg.replace("{port}","").replace("{password}","").replace("{run_secret}","").replace("{anon_key}","") or "}" in arg.replace("{port}","").replace("{password}","").replace("{run_secret}","").replace("{anon_key}",""):
                 raise res.ContractError("Unsupported service argument placeholder")
         require_int(p["port"],"profile port",1024,65535)
+        references=p.get("references",[])
+        if not isinstance(references,list) or len(references)>16 or any(not isinstance(r,str) or not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]{0,200}",r) for r in references) or len(set(references))!=len(references) or any(r in q.get("references",[]) for r in references for q in result.values()):
+            raise res.ContractError("Invalid or duplicate approved image reference")
         probe=p["probe"]
-        if not isinstance(probe,dict) or set(probe)!={"kind","path"} or probe["kind"] not in ("tcp","http"):
+        if not isinstance(probe,dict) or not {"kind","path"}<=set(probe) or set(probe)-{"kind","path","argv"} or probe["kind"] not in ("tcp","http","exec"):
             raise res.ContractError("Invalid service probe")
         if probe["kind"]=="tcp" and probe["path"] is not None or probe["kind"]=="http" and (not isinstance(probe["path"],str) or not re.fullmatch(r"/[A-Za-z0-9/_-]{0,128}",probe["path"])):
             raise res.ContractError("Invalid service probe path")
+        if probe["kind"]=="exec":
+            args=command(probe.get("argv"))
+            if probe["path"] is not None or not args[0].startswith("/") or any("{" in a.replace("{port}","").replace("{password}","").replace("{run_secret}","").replace("{anon_key}","") or "}" in a.replace("{port}","").replace("{password}","").replace("{run_secret}","").replace("{anon_key}","") for a in args):
+                raise res.ContractError("Invalid trusted functional probe")
+        elif "argv" in probe:raise res.ContractError("Unexpected probe command")
         b=p["bindings"]
         if not isinstance(b,dict) or not 1<=len(b)<=8:
             raise res.ContractError("Invalid profile bindings")

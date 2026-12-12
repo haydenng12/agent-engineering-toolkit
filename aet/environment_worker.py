@@ -153,7 +153,7 @@ def main(raw):
                             if profile["probe"]["kind"]=="http":
                                 with urllib.request.urlopen(f"http://127.0.0.1:{port}"+profile["probe"]["path"],timeout=remaining(2)) as reply:
                                     if reply.status!=200:raise OSError("Readiness response")
-                            else:
+                            elif profile["probe"]["kind"]=="tcp":
                                 with socket.create_connection(("127.0.0.1",port),timeout=remaining(2)):pass
                             break
                         except OSError:

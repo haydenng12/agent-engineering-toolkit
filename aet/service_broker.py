@@ -86,8 +86,16 @@ class Broker:
     Only trusted composition root creates routes. No keys or service details
     are sent to candidate. No live provider, auth or money capability claimed.
     """
-    def __init__(self,routes,seconds):
+    def __init__(self,routes,seconds,*,session_id=None,max_calls=100,max_bytes=MAX_BYTES*100):
         require_int(seconds,"broker deadline",1,3600)
+        require_int(max_calls,"aggregate calls",1,1000)
+        require_int(max_bytes,"aggregate bytes",1,MAX_BYTES*1000)
+        if session_id is not None:require_text(session_id,"broker session",256)
+        self.session_id=session_id
+        self.max_calls=max_calls
+        self.max_bytes=max_bytes
+        self.reserved_bytes=0
+        self.audit=[]
         self.routes={}
         for route in routes:
             validate_route(route)
@@ -103,6 +111,8 @@ class Broker:
             raise ContractError("Service broker unavailable")
         if not isinstance(params,dict) or set(params)!={"sessionId","route","text"} or params["sessionId"]!=session_id or not session_id:
             raise ContractError("Invalid service call identity")
+        if self.session_id is not None and self.session_id!=session_id:
+            raise ContractError("Broker already bound to another session")
         if not isinstance(params["route"],str) or params["route"] not in self.routes:
             raise ContractError("Unapproved service route")
         name=params["route"];route=self.routes[name]
@@ -111,13 +121,22 @@ class Broker:
             raise ContractError("Service request exceeds bytes")
         if self.calls[name]>=route.max_calls:
             raise ContractError("Service call budget exhausted")
+        if sum(self.calls.values())>=self.max_calls or self.reserved_bytes+2*route.max_bytes>self.max_bytes:
+            raise ContractError("Aggregate service budget exhausted")
+        self.session_id=session_id
+        self.reserved_bytes+=2*route.max_bytes
         self.calls[name]+=1
+        entry={"route":name,"attempt":self.calls[name],"reserved_bytes":2*route.max_bytes,"outcome":"started"}
+        self.audit.append(entry)
         self.busy=True
         try:
-            return await local_call(route,params["text"],min(self.deadline,time.monotonic()+route.seconds))
+            result=await local_call(route,params["text"],min(self.deadline,time.monotonic()+route.seconds))
+            entry["outcome"]="completed"
+            return result
         except BaseException:
             # No retry after uncertain completion, including cancellation.
             self.closed=True
+            entry["outcome"]="uncertain"
             raise
         finally:self.busy=False
     def close(self):
