@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "sandbox": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "network": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "writable_paths": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "protected_paths": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "environment_allowlist": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "budgets": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "production_access": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "approval_authority": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "signing_identity": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  }
+}

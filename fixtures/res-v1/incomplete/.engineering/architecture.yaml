@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "components": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "allowed_dependencies": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "decisions": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  }
+}

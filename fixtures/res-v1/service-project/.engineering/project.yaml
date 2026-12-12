@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "identity": {
+    "status": "confirmed",
+    "value": {
+      "id": "example-app",
+      "name": "Example app",
+      "description": "Illustrative full-stack service with isolated PostgreSQL"
+    },
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "maintainers": {
+    "status": "confirmed",
+    "value": [
+      "example-maintainer"
+    ],
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "requirements": {
+    "status": "confirmed",
+    "value": [
+      "docs/requirements.md"
+    ],
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "deployment": {
+    "status": "not_applicable",
+    "value": null,
+    "source": null,
+    "reason": "No production deployment in this fixture"
+  }
+}

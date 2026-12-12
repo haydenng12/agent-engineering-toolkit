@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "implementer": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "reviewer": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "fresh_session": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "human_release_approval": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  }
+}

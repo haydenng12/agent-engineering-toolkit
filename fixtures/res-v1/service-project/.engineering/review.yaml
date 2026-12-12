@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "implementer": {
+    "status": "confirmed",
+    "value": {
+      "adapter": "codex",
+      "model": "example-configured-model"
+    },
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "reviewer": {
+    "status": "confirmed",
+    "value": {
+      "adapter": "codex",
+      "model": "example-configured-model"
+    },
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "fresh_session": {
+    "status": "confirmed",
+    "value": true,
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "human_release_approval": {
+    "status": "confirmed",
+    "value": true,
+    "source": "Example maintainer declaration",
+    "reason": null
+  }
+}

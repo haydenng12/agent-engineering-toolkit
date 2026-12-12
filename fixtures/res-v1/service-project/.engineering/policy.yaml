@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "sandbox": {
+    "status": "confirmed",
+    "value": "hardened-container",
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "network": {
+    "status": "confirmed",
+    "value": {
+      "mode": "deny-by-default",
+      "allowed_hosts": []
+    },
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "writable_paths": {
+    "status": "confirmed",
+    "value": [
+      "app/src",
+      "app/tests"
+    ],
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "protected_paths": {
+    "status": "confirmed",
+    "value": [
+      ".engineering",
+      ".github/workflows",
+      "AGENTS.md"
+    ],
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "environment_allowlist": {
+    "status": "confirmed",
+    "value": [
+      "CI"
+    ],
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "budgets": {
+    "status": "confirmed",
+    "value": {
+      "command_seconds": 300,
+      "run_seconds": 1800,
+      "cleanup_seconds": 30,
+      "memory_mib": 4096,
+      "cpu_millicores": 2000,
+      "pids": 128,
+      "disk_mib": 8192,
+      "log_mib": 32,
+      "max_revisions": 2,
+      "model_tokens": 30000,
+      "model_cost_cents": 100
+    },
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "production_access": {
+    "status": "confirmed",
+    "value": "forbidden",
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "approval_authority": {
+    "status": "confirmed",
+    "value": "external-maintainer-policy",
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "signing_identity": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Signing identity has not been established"
+  }
+}

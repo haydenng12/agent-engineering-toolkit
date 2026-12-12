@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "identity": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "maintainers": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "requirements": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  },
+  "deployment": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "Needs maintainer confirmation"
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "checks": {
+    "status": "confirmed",
+    "value": [
+      {
+        "id": "unit",
+        "name": "Unit tests",
+        "component": "web",
+        "command": {
+          "argv": [
+            "npm",
+            "run",
+            "test:unit"
+          ],
+          "cwd": "app",
+          "timeout_seconds": 300
+        },
+        "kind": "unit",
+        "profiles": [
+          "quick",
+          "full"
+        ],
+        "runtime_ids": [
+          "node"
+        ],
+        "service_ids": []
+      },
+      {
+        "id": "integration",
+        "name": "Integration tests",
+        "component": "web",
+        "command": {
+          "argv": [
+            "npm",
+            "run",
+            "test:integration"
+          ],
+          "cwd": "app",
+          "timeout_seconds": 300
+        },
+        "kind": "integration",
+        "profiles": [
+          "full"
+        ],
+        "runtime_ids": [
+          "node"
+        ],
+        "service_ids": [
+          "postgres"
+        ]
+      }
+    ],
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "protected_suite": {
+    "status": "unknown",
+    "value": null,
+    "source": null,
+    "reason": "External protected test identity not provisioned"
+  }
+}

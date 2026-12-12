@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "runtimes": {
+    "status": "confirmed",
+    "value": [
+      {
+        "id": "node",
+        "kind": "node",
+        "version": "22.14.0",
+        "package_manager": {
+          "name": "npm",
+          "version": "10.9.2",
+          "lockfile": "app/package-lock.json"
+        }
+      }
+    ],
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "services": {
+    "status": "confirmed",
+    "value": [
+      {
+        "id": "postgres",
+        "adapter": "postgres",
+        "depends_on": [],
+        "config": null,
+        "image": "postgres:16",
+        "readiness": null,
+        "lifecycle": "per-run",
+        "secret_refs": []
+      }
+    ],
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "setup": {
+    "status": "confirmed",
+    "value": [
+      {
+        "argv": [
+          "npm",
+          "ci"
+        ],
+        "cwd": "app",
+        "timeout_seconds": 300
+      }
+    ],
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "migrations": {
+    "status": "confirmed",
+    "value": [
+      {
+        "argv": [
+          "npm",
+          "run",
+          "db:migrate"
+        ],
+        "cwd": "app",
+        "timeout_seconds": 300
+      }
+    ],
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "seed": {
+    "status": "confirmed",
+    "value": [],
+    "source": "Example maintainer declaration",
+    "reason": null
+  },
+  "secrets": {
+    "status": "confirmed",
+    "value": [],
+    "source": "Example maintainer declaration",
+    "reason": null
+  }
+}
