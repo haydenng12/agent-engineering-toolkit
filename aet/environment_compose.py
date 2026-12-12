@@ -6,7 +6,8 @@ choose trusted built-in service adapters; all other Compose keys are rejected.
 import re
 from contracts import res
 
-def expand(raw,group,image):
+def expand(raw,group,image,registry=None):
+    registry=registry or {}
     doc=res.parse_yaml(raw)
     if not isinstance(doc,dict) or set(doc)!={"services"} or not isinstance(doc["services"],dict) or not 1<=len(doc["services"])<=8:
         raise res.ContractError("Unsupported Compose document")
@@ -16,7 +17,7 @@ def expand(raw,group,image):
             raise res.ContractError("Invalid Compose service name")
         if not isinstance(service,dict) or not {"image","x-aet-adapter","x-aet-bindings"}<=set(service) or set(service)-{"image","depends_on","x-aet-adapter","x-aet-bindings","x-aet-config"}:
             raise res.ContractError("Unsupported Compose service fields")
-        if service["image"]!=image or service["x-aet-adapter"] not in ("postgres","redis","sqlite","http-mock"):
+        if not ((service["image"]==image and service["x-aet-adapter"] in ("postgres","redis","sqlite","http-mock")) or (service["x-aet-adapter"]=="docker" and service["image"] in registry)):
             raise res.ContractError("Compose image or adapter not approved")
         deps=service.get("depends_on",[])
         if not isinstance(deps,list) or any(not isinstance(d,str) or d not in doc["services"] for d in deps) or len(set(deps))!=len(deps):
@@ -28,5 +29,5 @@ def expand(raw,group,image):
         if config is not None:res.portable_path(config)
         result.append({"id":group+"-"+name,"adapter":service["x-aet-adapter"],
                        "depends_on":[group+"-"+d for d in deps],"config":config,
-                       "image":image,"readiness":None,"lifecycle":"per-run","secret_refs":[],"bindings":bindings})
+                       "image":service["image"],"readiness":None,"lifecycle":"per-run","secret_refs":[],"bindings":bindings})
     return result

@@ -72,6 +72,7 @@ def main(argv=None):
     env.add_argument("operation",choices=["plan","run"])
     env.add_argument("--grant",type=Path,required=True)
     env.add_argument("--state",type=Path)
+    env.add_argument("--service-registry",type=Path,help="Operator-owned exact image profiles")
     env.add_argument("--topology",choices=["local","sidecars"],default="local")
     env.add_argument("--mode",choices=["quick","full"],default="full")
     env.add_argument("--approve-digest")
@@ -160,11 +161,11 @@ def main(argv=None):
             if args.operation=="plan":
                 if args.apply or args.approve_digest:
                     raise res.ContractError("Environment planning is read-only")
-                result=environment.plan(root,grant,args.mode,args.topology)
+                result=environment.plan(root,grant,args.mode,args.topology,args.service_registry)
             else:
                 if not args.apply or args.state is None or not args.approve_digest:
                     raise res.ContractError("Environment run requires explicit state and digest approval")
-                result=environment.run(root,args.state,grant,args.mode,args.approve_digest,args.topology)
+                result=environment.run(root,args.state,grant,args.mode,args.approve_digest,args.topology,args.service_registry)
         elif args.action=="sandbox":
             from . import sandbox, sandbox_policy
             from .harness import Role

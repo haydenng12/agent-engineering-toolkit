@@ -183,3 +183,29 @@ class EnvironmentPlanTests(ProjectFixture,unittest.TestCase):
                 self.assertTrue(execute.call_args.kwargs["argv_factory"]([]))
             self.g=dataclasses.replace(self.g,files=tuple(p for p in self.g.files if p!="mock.json"))
             with self.assertRaises(res.ContractError):e.plan(self.root,self.g,"full","sidecars")
+
+    def test_operator_registry(self):
+        from aet.environment_registry import parse as registry,load,render
+        image="sha256:"+"b"*64
+        profile={"image":image,"argv":["/usr/local/bin/python","-m","http.server","{port}"],
+                 "port":18080,"probe":{"kind":"http","path":"/"},"bindings":{"base-url":{"variable":"HTTP_MOCK_URL","value":"http://127.0.0.1:{port}"}},
+                 "resources":{"memory_mib":128,"cpu_millicores":200,"pids":24,"disk_mib":96}}
+        def doc(p):return json.dumps({"version":1,"profiles":[p]}).encode()
+        self.assertEqual(registry(doc(profile))[image],profile)
+        for k,v in (("image","latest"),("argv",["sh"]),("argv",["/bin/echo","{secret}"]),("port",80),
+                    ("probe",{"kind":"http","path":"http://host"}),("bindings",{"base-url":{"variable":"PATH","value":"bad"}}),
+                    ("resources",{**profile["resources"],"disk_mib":512})):
+            with self.assertRaises(res.ContractError):registry(doc({**profile,k:v}))
+        self.assertEqual(render("http://x:{port}/{password}",18080,"test"),"http://x:18080/test")
+        path=self.parent/"registry.json";path.write_bytes(doc(profile))
+        self.assertEqual(load(path,self.root)[image],profile)
+        with self.assertRaises(res.ContractError):load(self.root/"registry.json",self.root)
+        self.g=dataclasses.replace(self.g,memory_mib=512,disk_mib=256,cpu_millicores=1000,pids=128)
+        service=self.bundle["environment"]["services"]["value"][0]
+        service.update(adapter="docker",image=image,bindings=[{"output":"base-url","environment_variable":"HTTP_MOCK_URL"}])
+        self.bundle["policy"]["environment_allowlist"]["value"]=["HTTP_MOCK_URL"]
+        with patch("aet.environment.project.load",return_value=self.bundle),patch("aet.environment.project.drift",return_value={"changes":[]}):
+            with self.assertRaises(res.ContractError):e.plan(self.root,self.g,"full","sidecars")
+            result=e.plan(self.root,self.g,"full","sidecars",path)
+            self.assertEqual(result["services"][0]["profile"],profile)
+            with self.assertRaises(res.ContractError):e.plan(self.root,self.g,"full","local",path)

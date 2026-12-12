@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 data=json.loads(Path("coverage-environment.json").read_text())
 names={Path(p).name for p in data["files"]}
-if names!={"environment.py","environment_sidecars.py","environment_compose.py","environment_mock.py"}:
+if names!={"environment.py","environment_sidecars.py","environment_compose.py","environment_mock.py","environment_registry.py"}:
     raise SystemExit("Missing environment controller coverage")
 t=data["totals"]
 lines=100*t["covered_lines"]/t["num_statements"]

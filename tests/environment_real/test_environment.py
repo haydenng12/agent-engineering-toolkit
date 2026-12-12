@@ -164,3 +164,37 @@ class RealEnvironmentTests(unittest.TestCase):
                     result=e.run(self.root,self.state,grant,"quick",spec["plan_sha256"])
                     print("Manager observation",key,json.dumps(result),flush=True)
                     self.assertTrue(result["clean"],result)
+
+    def test_real_compose_distinct_image_and_mock(self):
+        import dataclasses
+        from unittest.mock import patch
+        image=os.environ["AET_ENVIRONMENT_SERVICE_IMAGE"]
+        self.assertNotEqual(image,IMAGE)
+        registry=self.parent/"registry.json"
+        registry.write_text(json.dumps({"version":1,"profiles":[{"image":image,
+           "argv":["/usr/local/bin/python","-I","-S","-m","http.server","{port}","--bind","127.0.0.1","--directory","/opt"],
+           "port":18080,"probe":{"kind":"http","path":"/"},"bindings":{"base-url":{"variable":"SERVICE_URL","value":"http://127.0.0.1:{port}"}},
+           "resources":{"memory_mib":128,"cpu_millicores":200,"pids":24,"disk_mib":96}}]}))
+        (self.root/"app/mock.json").write_text(json.dumps({"routes":[{"path":"/unavailable","status":503,"body":{"error":"offline"}}]}))
+        (self.root/"app/compose.json").write_text(json.dumps({"services":{
+           "mock":{"image":IMAGE,"x-aet-adapter":"http-mock","x-aet-config":"app/mock.json","x-aet-bindings":[{"output":"base-url","environment_variable":"HTTP_MOCK_URL"}]},
+           "web":{"image":image,"x-aet-adapter":"docker","depends_on":["mock"],"x-aet-bindings":[{"output":"base-url","environment_variable":"SERVICE_URL"}]}}}))
+        (self.root/"app/task.py").write_text("""import os,urllib.request,urllib.error,json
+with urllib.request.urlopen(os.environ['SERVICE_URL']+'/marker.txt') as r: assert r.read()==b'independent image\\n'
+try: urllib.request.urlopen(os.environ['HTTP_MOCK_URL']+'/unavailable')
+except urllib.error.HTTPError as e: assert e.code==503 and json.load(e)=={'error':'offline'}
+else: raise AssertionError('expected 503')
+""")
+        bundle=project.load(self.root)
+        env=bundle["environment"]
+        for k in ("runtimes","setup","migrations","seed"):env[k]["value"]=[]
+        env["services"]["value"]=[{"id":"stack","adapter":"compose","depends_on":[],"config":"app/compose.json","image":None,
+            "readiness":None,"lifecycle":"per-run","secret_refs":[],"bindings":[]}]
+        bundle["policy"]["environment_allowlist"]["value"]=["SERVICE_URL","HTTP_MOCK_URL"]
+        for c in bundle["verification"]["checks"]["value"]:
+            c["command"]={"cwd":"app","argv":["python","task.py"],"timeout_seconds":30};c["runtime_ids"]=[];c["service_ids"]=["stack"]
+        grant=dataclasses.replace(self.grant,files=("app/task.py","app/compose.json","app/mock.json"))
+        with patch("aet.environment.project.load",return_value=bundle):
+            spec=e.plan(self.root,grant,"full","sidecars",registry)
+            result=e.run(self.root,self.state,grant,"full",spec["plan_sha256"],"sidecars",registry)
+        self.assertTrue(result["clean"],result)

@@ -44,7 +44,9 @@ def ordered_services(services,selected):
 def digest(value):
     return "sha256:"+project.digest(project.json_bytes(value))
 
-def plan(root,grant,mode,topology="local"):
+def plan(root,grant,mode,topology="local",registry=None):
+    from .environment_registry import load
+    registry=load(registry,project.root_path(root))
     if topology not in ("local","sidecars"):raise res.ContractError("Unknown topology")
     root=project.root_path(root)
     if mode not in ("quick","full"):raise res.ContractError("Unknown environment mode")
@@ -68,21 +70,24 @@ def plan(root,grant,mode,topology="local"):
             if topology!="sidecars" or s["config"] not in grant.files or s["image"] is not None or s["bindings"] or s["secret_refs"] or s["readiness"] is not None or s["lifecycle"]!="per-run":
                 raise res.ContractError("Unsupported Compose group declaration")
             from .environment_compose import expand
-            children=expand(project.read_bytes(root,s["config"],65536),s["id"],grant.image)
+            children=expand(project.read_bytes(root,s["config"],65536),s["id"],grant.image,registry)
             declared.extend(ordered_services(children,{c["id"] for c in children}))
         else:declared.append(s)
     if len({s["id"] for s in declared})!=len(declared):raise res.ContractError("Expanded service identity collision")
     for s in declared:
         kind=s["adapter"]
-        if kind not in SUPPORTED or s["lifecycle"]!="per-run" or s["image"] not in (None,grant.image) or s["secret_refs"] or (s["config"] is not None and not (kind=="http-mock" and topology=="sidecars")):
+        profile=registry.get(s["image"]) if kind=="docker" and topology=="sidecars" else None
+        if (kind not in SUPPORTED and profile is None) or s["lifecycle"]!="per-run" or (profile is None and s["image"] not in (None,grant.image)) or s["secret_refs"] or (s["config"] is not None and not (kind=="http-mock" and topology=="sidecars")):
             raise res.ContractError("Unsupported offline service declaration: "+s["id"])
         # Built-in readiness is mandatory; optional project readiness is additional.
         for b in s["bindings"]:
             key=b["environment_variable"]
-            if SUPPORTED[kind].get(b["output"])!=key or key not in allowed_env or key in bindings:
+            expected=profile["bindings"].get(b["output"],{}).get("variable") if profile else SUPPORTED[kind].get(b["output"])
+            if expected!=key or key not in allowed_env or key in bindings:
                 raise res.ContractError("Unsupported, duplicate or unapproved service binding: "+key)
             bindings.add(key)
         s=dict(s)
+        if profile is not None:s["profile"]=profile
         if s["config"] is not None:
             if s["config"] not in grant.files:raise res.ContractError("Mock configuration outside approved source")
             from .environment_mock import routes
@@ -145,9 +150,9 @@ def plan(root,grant,mode,topology="local"):
         raise res.ContractError("Environment plan too large")
     return {**result,"plan_sha256":digest(result),"authorized":False}
 
-def run(root,state,grant,mode,approved_digest,topology="local"):
+def run(root,state,grant,mode,approved_digest,topology="local",registry=None):
     require_digest(approved_digest)
-    spec=plan(root,grant,mode,topology)
+    spec=plan(root,grant,mode,topology,registry)
     if spec["plan_sha256"]!=approved_digest:
         raise res.ContractError("Environment plan changed or approval mismatch")
     # Encode bounded arguments rather than interpolating a shell command.

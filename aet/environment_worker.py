@@ -143,6 +143,25 @@ def main(raw):
                 elif kind=="redis":
                     ready(None,["redis-cli","-h","127.0.0.1","-p",str(port),"PING"],"PONG",{"REDISCLI_AUTH":password})
                     bind(s,"connection-url",f"redis://:{password}@127.0.0.1:{port}/0")
+                elif kind=="docker":
+                    import socket,urllib.request
+                    profile=details["profile"]
+                    port=details["port"]
+                    until=time.monotonic()+remaining(30)
+                    while True:
+                        try:
+                            if profile["probe"]["kind"]=="http":
+                                with urllib.request.urlopen(f"http://127.0.0.1:{port}"+profile["probe"]["path"],timeout=remaining(2)) as reply:
+                                    if reply.status!=200:raise OSError("Readiness response")
+                            else:
+                                with socket.create_connection(("127.0.0.1",port),timeout=remaining(2)):pass
+                            break
+                        except OSError:
+                            if time.monotonic()>=until:raise
+                            time.sleep(.15)
+                    for b in s["bindings"]:
+                        value=profile["bindings"][b["output"]]["value"].replace("{port}",str(port)).replace("{password}",password)
+                        bind(s,b["output"],value)
                 elif kind=="http-mock":
                     import urllib.request
                     until=time.monotonic()+remaining(30)

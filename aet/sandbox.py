@@ -60,7 +60,7 @@ def command(argv):
         raise res.ContractError("Invalid executable")
     return list(argv)
 
-def create_args(name,grant,snapshot,argv,interactive=False,export=False,network="none"):
+def create_args(name,grant,snapshot,argv,interactive=False,export=False,network="none",entrypoint=ENTRY):
     # Split total writable tmpfs budget; /dev/shm and /tmp also count.
     disk=grant.disk_mib*policy.MIB
     shm=4*policy.MIB
@@ -74,7 +74,7 @@ def create_args(name,grant,snapshot,argv,interactive=False,export=False,network=
           "--ulimit","nofile=256:256","--ulimit","core=0:0",
           "--shm-size",str(shm),"--log-driver=none","--no-healthcheck",
           "--restart=no","--workdir=/workspace" if snapshot is not None else "--workdir=/tmp",
-          "--entrypoint",ENTRY]
+          "--entrypoint",entrypoint]
     if network=="none":args.append("--hostname=aet-workload")
     if interactive:
         args.append("--interactive")
@@ -165,7 +165,7 @@ class Docker:
         except (OSError,ValueError,subprocess.TimeoutExpired):
             return False
 
-def assert_config(info,grant,snapshot,interactive=False,network="none"):
+def assert_config(info,grant,snapshot,interactive=False,network="none",entrypoint=ENTRY):
     """Inspect effective Docker configuration before starting any workload."""
     h,c=info["HostConfig"],info["Config"]
     if (info.get("Image")!=grant.image or c.get("User")!=f"{UID}:{UID}" or
@@ -195,7 +195,7 @@ def assert_config(info,grant,snapshot,interactive=False,network="none"):
         m.get("Type")!="bind" or m.get("RW") is not False or m.get("Source")!=str(snapshot)
         or m.get("Propagation")!="rprivate" for m in mounts):
         raise res.ContractError("Unexpected host mount")
-    if c.get("Entrypoint")!=[ENTRY] or c.get("WorkingDir")!=("/workspace" if snapshot is not None else "/tmp"):
+    if c.get("Entrypoint")!=[entrypoint] or c.get("WorkingDir")!=("/workspace" if snapshot is not None else "/tmp"):
         raise res.ContractError("Unexpected entrypoint")
 
 def init_state(root,path):

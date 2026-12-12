@@ -11,7 +11,7 @@ import time
 from importlib.resources import files
 from contracts import res
 
-KINDS={"postgres","redis","http-mock"}
+KINDS={"postgres","redis","http-mock","docker"}
 
 def allocation(grant,services):
     count=sum(s["adapter"] in KINDS for s in services)
@@ -20,17 +20,25 @@ def allocation(grant,services):
         raise res.ContractError("Multi-container network namespace currently requires runc")
     # Fixed per-service ceilings are reserved from the original grant, not added.
     limits={"memory_mib":128,"cpu_millicores":200,"pids":24,"disk_mib":96}
-    main=replace(grant,**{k:getattr(grant,k)-count*v for k,v in limits.items()})
+    children=[s for s in services if s["adapter"] in KINDS]
+    allocations=[s["profile"]["resources"] if s["adapter"]=="docker" else limits for s in children]
+    main=replace(grant,**{k:getattr(grant,k)-sum(a[k] for a in allocations) for k in limits})
     if main.memory_mib<64 or main.cpu_millicores<100 or main.pids<8 or main.disk_mib<len(main.writable)+8:
         raise res.ContractError("Insufficient resources for isolated services")
-    return main,[replace(grant,writable=(),**limits) for _ in range(count)]
+    return main,[replace(grant,writable=(),image=s.get("image") or grant.image,**a) for s,a in zip(children,allocations)]
 
 def descriptors(services):
     result=[]
+    ports=set()
     for index,s in enumerate(services):
         if s["adapter"] in KINDS:
-            result.append({"id":s["id"],"kind":s["adapter"],"port":16000+index,
-                           "password":secrets.token_hex(24),"routes":s.get("routes",[])})
+            port=s["profile"]["port"] if s["adapter"]=="docker" else 16000+index
+            if port in ports:raise res.ContractError("Service port collision")
+            ports.add(port)
+            desc={"id":s["id"],"kind":s["adapter"],"port":port,
+                  "password":secrets.token_hex(24),"routes":s.get("routes",[])}
+            if s["adapter"]=="docker":desc["profile"]=s["profile"]
+            result.append(desc)
     return result
 
 def names(run,services):
@@ -60,11 +68,17 @@ def start(backend,run,grant,services,remaining,watchdog):
     for name,g,s in zip(names(run,desc),grants,desc):
         if watchdog.proc.poll() is not None:raise res.ContractError("Service watchdog unavailable")
         # create_args shares existing hardening flags and inspector.
-        argv=[sb.ENTRY,"-I","-S","-c",source+"\nmain()\n",json.dumps(s)]
-        args=sb.create_args(name,g,None,argv,network=network)
+        entry=sb.ENTRY
+        if s["kind"]=="docker":
+            from .environment_registry import render
+            backend.info(g,timeout=min(15,remaining()))
+            argv=[render(a,s["port"],s["password"]) for a in s["profile"]["argv"]]
+            entry=argv[0]
+        else:argv=[sb.ENTRY,"-I","-S","-c",source+"\nmain()\n",json.dumps(s)]
+        args=sb.create_args(name,g,None,argv,network=network,entrypoint=entry)
         backend.require(args,timeout=min(15,remaining()))
         info=backend.inspect(name,timeout=min(10,remaining()))
-        sb.assert_config(info,g,None,network=network)
+        sb.assert_config(info,g,None,network=network,entrypoint=entry)
         backend.require(["start",name],timeout=min(10,remaining()))
         if not backend.inspect(name,timeout=min(10,remaining()))["State"]["Running"]:
             raise res.ContractError("Service container exited before readiness")
