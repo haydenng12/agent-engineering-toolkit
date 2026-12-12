@@ -16,6 +16,7 @@ CREATE ROLE authenticator LOGIN NOINHERIT PASSWORD '$secret';
 GRANT anon, authenticated, service_role TO authenticator;
 CREATE ROLE supabase_auth_admin LOGIN CREATEROLE PASSWORD '$secret';
 CREATE SCHEMA auth AUTHORIZATION supabase_auth_admin;
+ALTER ROLE supabase_auth_admin SET search_path TO auth,public;
 GRANT USAGE ON SCHEMA auth TO anon,authenticated,service_role;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS \$\$ SELECT (nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid \$\$;
 CREATE TABLE public.notes(id uuid DEFAULT gen_random_uuid() PRIMARY KEY, owner uuid NOT NULL, body text NOT NULL);

@@ -36,12 +36,12 @@ class ToolchainTests(ProjectFixture,unittest.TestCase):
     def test_archive_and_replay(self):
         from unittest.mock import Mock
         path=self.parent/"image.tar";image=self.archive(path)
-        self.assertEqual(t.inspect_archive(path),{"image":image,"architecture":"amd64"})
+        self.assertEqual(t.inspect_archive(path),{"config_sha256":image,"manifest_sha256":None,"index_sha256":None,"architecture":"amd64"})
         digest,size=t.hash_file(path)
         lock={"version":1,"recipe_sha256":"sha256:"+"a"*64,"archive_sha256":digest,"archive_bytes":size,
-              "image":image,"architecture":"amd64","authorized":False}
+              "config_sha256":image,"manifest_sha256":None,"index_sha256":None,"architecture":"amd64","authorized":False}
         lp=self.parent/"lock.json";lp.write_text(json.dumps(lock))
-        backend=Mock();backend.require.side_effect=[b"",json.dumps([{"Id":image}]).encode()]
+        backend=Mock();backend.require.side_effect=[("Loaded image ID: "+image+"\n").encode(),json.dumps([{"Id":image}]).encode()]
         with patch("aet.toolchain.sandbox.init_state",return_value=self.parent),patch("aet.toolchain.sandbox.Docker",return_value=backend):
             self.assertTrue(t.restore(self.root,self.parent,path,lp)["restored"])
             self.assertEqual(backend.require.call_args_list[0].args[0][:3],["image","load","--input"])

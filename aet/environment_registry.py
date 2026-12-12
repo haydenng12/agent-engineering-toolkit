@@ -20,7 +20,7 @@ def parse(raw):
         raise res.ContractError("Invalid service image registry")
     result={}
     for p in doc["profiles"]:
-        if not isinstance(p,dict) or set(p)!={"image","argv","port","probe","bindings","resources"}:
+        if not isinstance(p,dict) or not {"image","argv","port","probe","bindings","resources"}<=set(p) or set(p)-{"image","argv","port","probe","bindings","resources","environment"}:
             raise res.ContractError("Invalid image profile")
         image=p["image"]
         if not isinstance(image,str) or not re.fullmatch(r"sha256:[a-f0-9]{64}",image) or image in result:
@@ -49,6 +49,14 @@ def parse(raw):
             require_text(entry["value"],"binding template",512)
             if "{" in entry["value"].replace("{port}","").replace("{password}","").replace("{run_secret}","").replace("{anon_key}","") or "}" in entry["value"].replace("{port}","").replace("{password}","").replace("{run_secret}","").replace("{anon_key}",""):
                 raise res.ContractError("Unsupported binding placeholder")
+        environment=p.get("environment",{})
+        if not isinstance(environment,dict) or len(environment)>32:raise res.ContractError("Invalid profile environment")
+        for key,value in environment.items():
+            if not isinstance(key,str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}",key) or key in {"PATH","HOME","TMPDIR","LD_PRELOAD","LD_LIBRARY_PATH","PYTHONPATH","NODE_OPTIONS","BASH_ENV","ENV","PYTHONHOME"} or key.startswith(("DOCKER_","GIT_","AWS_")):
+                raise res.ContractError("Unsafe profile environment name")
+            require_text(value,"service environment template",1024)
+            rest=value.replace("{port}","").replace("{password}","").replace("{run_secret}","").replace("{anon_key}","")
+            if "{" in rest or "}" in rest:raise res.ContractError("Unsupported service environment placeholder")
         resources=p["resources"]
         if not isinstance(resources,dict) or set(resources)!=set(KEYS):
             raise res.ContractError("Invalid service resource limits")

@@ -76,16 +76,18 @@ def start(backend,run,grant,services,remaining,watchdog,diagnostic_sink=None,att
         if watchdog.proc.poll() is not None:raise res.ContractError("Service watchdog unavailable")
         # create_args shares existing hardening flags and inspector.
         entry=sb.ENTRY
+        environment={}
         if s["kind"]=="docker":
             from .environment_registry import render
             backend.info(g,timeout=min(15,remaining()))
             argv=[render(a,s["port"],s["password"],s["run_secret"]) for a in s["profile"]["argv"]]
             entry=argv[0]
+            environment={k:render(v,s["port"],s["password"],s["run_secret"]) for k,v in s["profile"].get("environment",{}).items()}
         else:
             payload=base64.b64encode((source+"\nmain(json.loads("+repr(json.dumps(s,ensure_ascii=True))+"))\n").encode()).decode()
             argv=[sb.ENTRY,"-I","-S","-c","import base64,sys;exec(compile(base64.b64decode(''.join(sys.argv[1:])), '<service>', 'exec'))",
                   *[payload[i:i+4000] for i in range(0,len(payload),4000)]]
-        args=sb.create_args(name,g,None,argv,network=network,entrypoint=entry)
+        args=sb.create_args(name,g,None,argv,network=network,entrypoint=entry,environment=environment)
         backend.require(args,timeout=min(15,remaining()))
         info=backend.inspect(name,timeout=min(10,remaining()))
         sb.assert_config(info,g,None,network=network,entrypoint=entry)

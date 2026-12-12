@@ -120,9 +120,15 @@ with sync_playwright() as p:
         ab={"url":binding("AUTH_URL","http://127.0.0.1:{port}")}
         rb={"url":binding("REST_URL","http://127.0.0.1:{port}")}
         gb={"url":binding("SUPABASE_URL","http://127.0.0.1:{port}"),"anon-key":binding("SUPABASE_ANON_KEY","{anon_key}")}
+        import subprocess
+        config=json.loads(subprocess.check_output(["docker","image","inspect",rest]))[0]["Config"]
+        executable=(config.get("Entrypoint") or config.get("Cmd") or ["/bin/postgrest"])[0]
+        if not executable.startswith("/"):executable="/bin/"+executable
+        rest_profile=profile(rest,[executable],13000,{"kind":"http","path":"/"},rb,256,64)
+        rest_profile["environment"]={"PGRST_DB_URI":"postgres://authenticator:{run_secret}@127.0.0.1:15432/postgres","PGRST_DB_SCHEMAS":"public","PGRST_DB_ANON_ROLE":"anon","PGRST_JWT_SECRET":"{run_secret}","PGRST_SERVER_HOST":"127.0.0.1","PGRST_SERVER_PORT":"{port}"}
         profiles=[profile(db,["/bin/sh","/opt/aet/start.sh","{port}","{run_secret}"],15432,{"kind":"tcp","path":None},dbb,256,192),
                   profile(auth,["/bin/sh","/opt/aet/start.sh","{port}","{run_secret}"],19999,{"kind":"http","path":"/health"},ab,256,64),
-                  profile(rest,["/bin/sh","/opt/aet/start.sh","{port}","{run_secret}"],13000,{"kind":"http","path":"/"},rb,256,64),
+                  rest_profile,
                   profile(gateway,["/usr/local/bin/python","/opt/aet/gateway.py","{port}"],18000,{"kind":"http","path":"/health"},gb,128,64)]
         self.execute(profiles,[service("db",db,dbb),service("auth",auth,ab,["db"]),service("rest",rest,rb,["db"]),service("gateway",gateway,gb,["auth","rest"])],"""import os,json,urllib.request
 url=os.environ['SUPABASE_URL'];key=os.environ['SUPABASE_ANON_KEY']

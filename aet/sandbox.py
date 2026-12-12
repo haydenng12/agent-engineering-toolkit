@@ -60,7 +60,7 @@ def command(argv):
         raise res.ContractError("Invalid executable")
     return list(argv)
 
-def create_args(name,grant,snapshot,argv,interactive=False,export=False,network="none",entrypoint=ENTRY):
+def create_args(name,grant,snapshot,argv,interactive=False,export=False,network="none",entrypoint=ENTRY,environment=None):
     # Split total writable tmpfs budget; /dev/shm and /tmp also count.
     disk=grant.disk_mib*policy.MIB
     shm=4*policy.MIB
@@ -75,6 +75,7 @@ def create_args(name,grant,snapshot,argv,interactive=False,export=False,network=
           "--shm-size",str(shm),"--log-driver=none","--no-healthcheck",
           "--restart=no","--workdir=/workspace" if snapshot is not None else "--workdir=/tmp",
           "--entrypoint",entrypoint]
+    for key,value in sorted((environment or {}).items()):args.extend(["--env",key+"="+value])
     if network=="none":args.append("--hostname=aet-workload")
     if interactive:
         args.append("--interactive")
@@ -182,6 +183,9 @@ def assert_config(info,grant,snapshot,interactive=False,network="none",entrypoin
         h.get("PublishAllPorts") or h.get("VolumesFrom") or h.get("GroupAdd") or h.get("Links") or
         h.get("UTSMode") not in ("", "private") or c.get("OpenStdin") is not interactive):
         raise res.ContractError("Docker configuration did not match approved isolation")
+    observed_env=set(c.get("Env") or [])
+    if any(key+"="+value not in observed_env for key,value in (environment or {}).items()):
+        raise res.ContractError("Unexpected service environment")
     expected={"/tmp",*("/workspace/"+w for w in grant.writable)}
     tmpfs=h.get("Tmpfs") or {}
     if set(tmpfs)!=expected:

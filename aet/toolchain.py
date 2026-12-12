@@ -97,7 +97,20 @@ def inspect_archive(path):
             doc=json.loads(config)
             if doc.get("os")!="linux" or doc.get("config",{}).get("Volumes"):
                 raise res.ContractError("Unexpected image OS or implicit volumes")
-            return {"image":"sha256:"+project.digest(config),"architecture":doc["architecture"]}
+            config_digest="sha256:"+project.digest(config)
+            manifest_digest=index_digest=None
+            if "index.json" in entries:
+                raw=read("index.json",1024*1024)
+                index=json.loads(raw)
+                if len(index.get("manifests",[]))!=1:raise res.ContractError("Expected one OCI manifest")
+                descriptor=index["manifests"][0]
+                manifest_digest=descriptor["digest"]
+                require_digest(manifest_digest)
+                raw_manifest=read("blobs/sha256/"+manifest_digest[7:],1024*1024)
+                if "sha256:"+project.digest(raw_manifest)!=manifest_digest or json.loads(raw_manifest)["config"]["digest"]!=config_digest:
+                    raise res.ContractError("OCI manifest/config digest mismatch")
+                index_digest="sha256:"+project.digest(raw)
+            return {"config_sha256":config_digest,"manifest_sha256":manifest_digest,"index_sha256":index_digest,"architecture":doc["architecture"]}
     except (tarfile.TarError,KeyError,TypeError,ValueError) as exc:
         raise res.ContractError("Invalid image archive") from exc
 
@@ -159,9 +172,11 @@ def restore(root,state_path,archive,lock_path):
     archive=sp.external_path(archive,root)
     path=sp.external_path(lock_path,root)
     with path.open("rb") as stream:lock=res.parse_yaml(stream.read(res.MAX_BYTES+1))
-    if not isinstance(lock,dict) or set(lock)!={"version","recipe_sha256","archive_sha256","archive_bytes","image","architecture","authorized"} or type(lock["version"]) is not int or lock["version"]!=1 or lock["authorized"] is not False:
+    if not isinstance(lock,dict) or set(lock)!={"version","recipe_sha256","archive_sha256","archive_bytes","config_sha256","manifest_sha256","index_sha256","architecture","authorized"} or type(lock["version"]) is not int or lock["version"]!=1 or lock["authorized"] is not False:
         raise res.ContractError("Invalid toolchain replay lock")
-    for k in ("recipe_sha256","archive_sha256","image"):require_digest(lock[k])
+    for k in ("recipe_sha256","archive_sha256","config_sha256"):require_digest(lock[k])
+    for k in ("manifest_sha256","index_sha256"):
+        if lock[k] is not None:require_digest(lock[k])
     require_int(lock["archive_bytes"],"archive size",1,MAX_ARCHIVE)
     with tempfile.TemporaryDirectory(dir=state) as tmp:
         copy=Path(tmp)/"image.tar"
@@ -173,10 +188,14 @@ def restore(root,state_path,archive,lock_path):
                 h.update(data);out.write(data)
         if size!=lock["archive_bytes"] or "sha256:"+h.hexdigest()!=lock["archive_sha256"]:
             raise res.ContractError("Archive digest mismatch")
-        if inspect_archive(copy)!={"image":lock["image"],"architecture":lock["architecture"]}:
-            raise res.ContractError("Archive image identity mismatch")
+        identity={k:lock[k] for k in ("config_sha256","manifest_sha256","index_sha256","architecture")}
+        if inspect_archive(copy)!=identity:raise res.ContractError("Archive image identity mismatch")
         backend=sandbox.Docker(state)
-        backend.require(["image","load","--input",str(copy)],timeout=300)
-        observed=json.loads(backend.require(["image","inspect",lock["image"]]))[0]
-        if observed.get("Id")!=lock["image"]:raise res.ContractError("Restored image mismatch")
-    return {"image":lock["image"],"archive_sha256":lock["archive_sha256"],"restored":True,"authorized":False}
+        loaded=backend.require(["image","load","--input",str(copy)],timeout=300).decode("utf-8","strict")
+        ids=re.findall(r"Loaded image ID: (sha256:[a-f0-9]{64})",loaded)
+        approved={v for k,v in identity.items() if k.endswith("_sha256") and v is not None}
+        if len(ids)!=1 or ids[0] not in approved:
+            raise res.ContractError("Daemon did not return a verified archive image identity")
+        observed=json.loads(backend.require(["image","inspect",ids[0]]))[0]
+        if observed.get("Id")!=ids[0]:raise res.ContractError("Restored image mismatch")
+    return {"image":ids[0],"archive_sha256":lock["archive_sha256"],"restored":True,"authorized":False}

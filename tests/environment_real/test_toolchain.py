@@ -20,6 +20,7 @@ class RealToolchain(unittest.TestCase):
             first=t.build(root,state,recipe,assets,parent/"first.tar",digest)
             second=t.build(root,state,recipe,assets,parent/"second.tar",digest)
             print("Toolchain rebuild",json.dumps({"first":first,"second":second}),flush=True)
-            self.assertEqual(first["image"],second["image"])
+            self.assertEqual(first["config_sha256"],second["config_sha256"])
+            self.assertEqual(first["archive_sha256"],second["archive_sha256"])
             lock=parent/"lock.json";lock.write_text(json.dumps(first))
             self.assertTrue(t.restore(root,state,parent/"first.tar",lock)["restored"])

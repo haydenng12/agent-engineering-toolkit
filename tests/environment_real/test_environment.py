@@ -193,7 +193,7 @@ with urllib.request.urlopen(os.environ['HTTP_MOCK_URL']+'/unavailable') as r: as
             "readiness":None,"lifecycle":"per-run","secret_refs":[],"bindings":[]}]
         bundle["policy"]["environment_allowlist"]["value"]=["SERVICE_URL","HTTP_MOCK_URL"]
         for c in bundle["verification"]["checks"]["value"]:
-            c["command"]={"cwd":"app","argv":["python","task.py"],"timeout_seconds":30};c["runtime_ids"]=[];c["service_ids"]=["stack"] if c["id"]=="integration" else []
+            c["command"]={"cwd":"app","argv":["python","task.py"] if c["id"]=="integration" else ["python","-c","pass"],"timeout_seconds":30};c["runtime_ids"]=[];c["service_ids"]=["stack"] if c["id"]=="integration" else []
         grant=dataclasses.replace(self.grant,files=("app/task.py","app/compose.json","app/mock.json"))
         with patch("aet.environment.project.load",return_value=bundle):
             spec=e.plan(self.root,grant,"full","sidecars",registry)
