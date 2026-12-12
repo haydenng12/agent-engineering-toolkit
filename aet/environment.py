@@ -1,0 +1,133 @@
+"""Manifest-driven offline environment plans; external digest approval required."""
+import base64
+from dataclasses import asdict
+import json
+from importlib.resources import files
+from pathlib import PurePosixPath
+
+from contracts import res
+from . import adapters, project, sandbox, sandbox_policy as sp
+from .harness import Role
+from .harness_contract import require_digest
+
+SUPPORTED={"postgres":{"connection-url":"DATABASE_URL"},
+           "redis":{"connection-url":"REDIS_URL"},
+           "sqlite":{"database-path":"SQLITE_PATH"},
+           "http-mock":{"base-url":"HTTP_MOCK_URL"}}
+MANAGERS={"pip","npm"}
+MAX_PLAN=96*1024
+
+def confirmed(bundle,domain,field):
+    r=bundle[domain][field]
+    if r["status"]!="confirmed":
+        raise res.ContractError("Unconfirmed environment input: "+domain+"."+field)
+    return r["value"]
+
+def ordered_services(services,selected):
+    by_id={s["id"]:s for s in services}
+    result=[]
+    visited=set()
+    visiting=set()
+    def visit(key):
+        if key in visited:return
+        if key in visiting or key not in by_id:
+            raise res.ContractError("Invalid service dependency graph")
+        visiting.add(key)
+        for dep in by_id[key]["depends_on"]:visit(dep)
+        visiting.remove(key)
+        visited.add(key)
+        result.append(by_id[key])
+    for key in sorted(selected):visit(key)
+    return result
+
+def digest(value):
+    return "sha256:"+project.digest(project.json_bytes(value))
+
+def plan(root,grant,mode):
+    root=project.root_path(root)
+    if mode not in ("quick","full"):raise res.ContractError("Unknown environment mode")
+    bundle=project.load(root)
+    grant=sp.effective(sp.validate_grant(grant),bundle,Role.IMPLEMENTER)
+    env={k:confirmed(bundle,"environment",k) for k in
+         ("runtimes","services","setup","migrations","seed","secrets")}
+    checks=[c for c in confirmed(bundle,"verification","checks") if mode in c["profiles"]]
+    if not checks:raise res.ContractError("No checks selected")
+    if env["secrets"]:raise res.ContractError("External secret injection is not supported")
+    if project.drift(root)["changes"]:
+        if any(c["path"]!="README.md" for c in project.drift(root)["changes"]):
+            raise res.ContractError("Reconcile discovery drift before provisioning")
+    selected={sid for c in checks for sid in c["service_ids"]}
+    if mode=="full":selected.update(s["id"] for s in env["services"])
+    allowed_env=set(confirmed(bundle,"policy","environment_allowlist"))
+    services=[]
+    bindings=set()
+    for s in ordered_services(env["services"],selected):
+        kind=s["adapter"]
+        if kind not in SUPPORTED or s["lifecycle"]!="per-run" or s["image"] is not None or s["secret_refs"] or s["config"] is not None:
+            raise res.ContractError("Unsupported offline service declaration: "+s["id"])
+        # Built-in readiness is mandatory; optional project readiness is additional.
+        for b in s["bindings"]:
+            key=b["environment_variable"]
+            if SUPPORTED[kind].get(b["output"])!=key or key not in allowed_env or key in bindings:
+                raise res.ContractError("Unsupported, duplicate or unapproved service binding: "+key)
+            bindings.add(key)
+        services.append(s)
+    runtimes=[]
+    kinds=set()
+    for runtime in env["runtimes"]:
+        p=adapters.resolve(runtime)
+        if p["manager"] not in MANAGERS or p["runtime"] in kinds:
+            raise res.ContractError("Offline installer unsupported or ambiguous runtime: "+runtime["id"])
+        kinds.add(p["runtime"])
+        path=p["lockfile"]
+        if path not in grant.files:
+            raise res.ContractError("Lockfile not in approved snapshot")
+        if p["manager"]=="npm" and not any(path.startswith(w+"/") for w in grant.writable):
+            raise res.ContractError("npm install requires approved writable package directory")
+        p["lockfile_sha256"]=project.digest(project.read_bytes(root,path,sp.MAX_FILE))
+        runtimes.append(p)
+    def cmd(c):
+        res.portable_path(c["cwd"])
+        if c["cwd"]!="." and not any(p.startswith(c["cwd"]+"/") for p in grant.files):
+            raise res.ContractError("Command cwd outside approved snapshot")
+        sandbox.command(c["argv"])
+        if c["timeout_seconds"]>grant.seconds:
+            raise res.ContractError("Command deadline exceeds effective workload limit")
+        return c
+    steps=[]
+    for c in env["setup"]:steps.append({"stage":"setup","command":cmd(c)})
+    if mode=="full" or services:
+        for kind in ("migrations","seed"):
+            for c in env[kind]:steps.append({"stage":kind,"command":cmd(c)})
+    for c in checks:steps.append({"stage":"check","id":c["id"],"command":cmd(c["command"])})
+    for s in services:
+        if s["readiness"] is not None:cmd(s["readiness"])
+    # No content leaves controller except the selected files via sandbox snapshot.
+    source=[]
+    for path in sorted(grant.files):
+        raw=project.read_bytes(root,path,sp.MAX_FILE)
+        source.append({"path":path,"sha256":project.digest(raw)})
+    if len(services)>8 or len(steps)>64 or len(runtimes)>2:
+        raise res.ContractError("Environment plan exceeds supported dimensions")
+    result={"version":1,"mode":mode,"manifest_sha256":digest(bundle),"grant_sha256":digest(asdict(grant)),
+            "source":source,"runtimes":runtimes,"services":services,"steps":steps,
+            "seconds":grant.seconds,"image":grant.image,"runtime":grant.runtime}
+    if len(project.json_bytes(result))>MAX_PLAN:
+        raise res.ContractError("Environment plan too large")
+    return {**result,"plan_sha256":digest(result),"authorized":False}
+
+def run(root,state,grant,mode,approved_digest):
+    require_digest(approved_digest)
+    spec=plan(root,grant,mode)
+    if spec["plan_sha256"]!=approved_digest:
+        raise res.ContractError("Environment plan changed or approval mismatch")
+    # Encode bounded arguments rather than interpolating a shell command.
+    runner=files("aet").joinpath("environment_worker.py").read_text(encoding="utf-8")
+    payload=base64.b64encode((runner+"\nmain("+repr(json.dumps(spec,ensure_ascii=True))+")\n").encode()).decode()
+    argv=["/usr/local/bin/python","-I","-S","-c",
+          "import base64,sys;exec(compile(base64.b64decode(''.join(sys.argv[1:])), '<aet-environment>', 'exec'))"]
+    argv.extend(payload[i:i+4000] for i in range(0,len(payload),4000))
+    outcome=sandbox.execute(root,state,grant,Role.IMPLEMENTER,argv)
+    return {"plan_sha256":approved_digest,"workload":outcome,
+            "clean":outcome["outcome"]=="completed" and outcome["cleanup_confirmed"],
+            "authorized":False,"evidence":"candidate-owned checks; not protected verification"}
