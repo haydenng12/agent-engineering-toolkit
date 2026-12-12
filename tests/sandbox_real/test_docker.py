@@ -140,6 +140,23 @@ for name in ("/workspace/README.md","/workspace/app/tests/test.py","/workspace/A
             records=[f.result(timeout=60) for f in futures]
         self.assertTrue(all(r["outcome"]=="completed" for r in records))
         self.assertNotEqual(records[0]["name"],records[1]["name"])
+    def test_aggregate_admission(self):
+        state=sb.init_state(self.root,self.state)
+        (state/"limits.json").write_text(json.dumps({**sb.DEFAULT_LIMITS,"max_runs":1}))
+        channel=sb.Duplex();cancel=threading.Event()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            future=pool.submit(self.run_code,"import time;print('ready',flush=True);time.sleep(90)",channel=channel,cancelled=cancel.is_set)
+            try:
+                end=time.monotonic()+20;data=b""
+                while b"ready\n" not in data and time.monotonic()<end and not future.done():
+                    data+=channel.receive(0.1) or b""
+                self.assertIn(b"ready\n",data)
+                with self.assertRaisesRegex(res.ContractError,"Aggregate"):
+                    self.run_code("raise SystemExit(0)")
+            finally:
+                cancel.set()
+            self.assertEqual(future.result(timeout=20)["outcome"],"cancelled")
+        self.assertEqual(self.run_code("raise SystemExit(0)")["outcome"],"completed")
     def test_controller_crash_and_restart_cleanup(self):
         grant=self.parent/"grant.json";grant.write_text(json.dumps(self.data))
         script=r'''

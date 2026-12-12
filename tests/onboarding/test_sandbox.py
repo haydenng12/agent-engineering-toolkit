@@ -205,6 +205,28 @@ class LinuxTests(ProjectFixture,unittest.TestCase):
         self.assertEqual(result["runs"][0]["state"],"closed")
         self.assertFalse((state/record["name"]/"source").exists())
 
+    def test_admission_limit_and_pending_recovery(self):
+        state=sb.init_state(self.root,self.parent/"state")
+        maximum=sb.limits(state)
+        self.assertEqual(maximum["max_runs"],2)
+        path=state/"limits.json"
+        path.write_text(json.dumps({**maximum,"max_runs":1}))
+        first=state/("aet-"+"a"*32)
+        second=state/("aet-"+"b"*32)
+        record={"version":1,"name":first.name,"state":"running","cleanup_confirmed":False}
+        with sb.admit(state,first,parse(),record):
+            self.assertEqual(sb.reservations(state)["max_runs"],1)
+            with self.assertRaisesRegex(res.ContractError,"Aggregate"):
+                with sb.admit(state,second,parse(),{"version":1}):pass
+        with self.assertRaisesRegex(res.ContractError,"Unreconciled"):
+            sb.reservations(state)
+        record.update(state="closed",cleanup_confirmed=True)
+        sb.save(first/"run.json",record)
+        self.assertEqual(sb.reservations(state)["max_runs"],0)
+        path.write_text(json.dumps({**maximum,"max_runs":999}))
+        with self.assertRaises(res.ContractError):sb.limits(state)
+        path.write_text("[]")
+        with self.assertRaises(res.ContractError):sb.limits(state)
     def test_watchdog_lease_and_deadline(self):
         import os
         from aet.sandbox_watchdog import wait_trigger,main

@@ -157,7 +157,7 @@ def main(argv=None):
                     effective=sandbox_policy.effective(grant,project.load(root),role)
                     state=sandbox.init_state(root,args.state)
                     result={"backend":sandbox.Docker(state).info(effective),"authorized":False,
-                            "live_harness":False,"network":"none"}
+                            "live_harness":False,"network":"none","aggregate_limits":sandbox.limits(state)}
                 else:
                     if not args.apply or args.command_json is None:
                         raise res.ContractError("Sandbox run requires --apply and explicit --command-json")

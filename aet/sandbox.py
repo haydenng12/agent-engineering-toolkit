@@ -4,6 +4,7 @@ Trusted controller and local daemon are outside the candidate. No agent process
 is started until the exact container configuration has been inspected.
 """
 from dataclasses import asdict
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -136,14 +137,24 @@ class Docker:
         try:
             def remaining():
                 return max(0.1,deadline-time.monotonic())
-            # Only remove our uniquely named, labeled workload.
-            ids=self.require(["ps","-aq","--filter","name=^/"+name+"$",
-                              "--filter","label="+LABEL+"="+name],remaining()).decode().split()
-            for ident in ids:
-                # A concurrent watchdog may already have removed this same ID.
-                self.call(["rm","-f","-v",ident],remaining())
-            left=self.require(["ps","-aq","--filter","name=^/"+name+"$"],remaining()).strip()
-            return not left
+            while time.monotonic()<deadline:
+                # Never remove an unrelated container with a colliding name.
+                left=self.require(["ps","-aq","--filter","name=^/"+name+"$"],remaining()).decode().split()
+                if not left:
+                    return True
+                ids=self.require(["ps","-aq","--filter","name=^/"+name+"$",
+                                  "--filter","label="+LABEL+"="+name],remaining()).decode().split()
+                if set(ids)!=set(left):
+                    # A simultaneous removal can change listings. Retry only
+                    # if there is no unmatched live ID; never delete by name.
+                    if ids:
+                        return False
+                    time.sleep(0.05)
+                    continue
+                for ident in ids:
+                    self.call(["rm","-f","-v",ident],remaining())
+                time.sleep(0.05)
+            return False
         except (OSError,ValueError,subprocess.TimeoutExpired):
             return False
 
@@ -200,6 +211,79 @@ def remove_snapshot(path):
 def save(path,record):
     project.atomic_write(path,project.json_bytes(record),path.read_bytes() if path.exists() else None)
     fsync_dir(path.parent)
+
+# Shared admission limit per operator state directory. Distinct state roots or
+# other Docker users are outside this accounting; this is not a host-wide quota.
+DEFAULT_LIMITS={"max_runs":2,"memory_mib":8192,"cpu_millicores":4000,
+                "pids":512,"disk_mib":4096,"log_mib":128}
+
+def limits(state):
+    path=state/"limits.json"
+    if not path.exists():
+        return dict(DEFAULT_LIMITS)
+    if path.is_symlink() or not path.is_file():
+        raise res.ContractError("Invalid operator limits file")
+    with path.open("rb") as stream:
+        data=res.parse_yaml(stream.read(res.MAX_BYTES+1))
+    if not isinstance(data,dict) or set(data)!=set(DEFAULT_LIMITS):
+        raise res.ContractError("Invalid aggregate limits")
+    for key,value in data.items():
+        if type(value) is not int or not 1<=value<=DEFAULT_LIMITS[key]:
+            raise res.ContractError("Aggregate limits may only restrict the initial defaults")
+    return data
+
+def reservations(state):
+    result={k:0 for k in DEFAULT_LIMITS}
+    for run in state.iterdir():
+        if not re.fullmatch(r"aet-[a-f0-9]{32}",run.name):
+            continue
+        if run.is_symlink() or not run.is_dir():
+            raise res.ContractError("Invalid run directory")
+        path=run/"run.json"
+        if not path.is_file():
+            raise res.ContractError("Unreconciled run journal")
+        record=json.loads(path.read_bytes())
+        if record.get("name")!=run.name or record.get("version")!=1:
+            raise res.ContractError("Invalid run journal")
+        if record.get("state")=="closed" and record.get("cleanup_confirmed") is True:
+            continue
+        try:
+            with FileLock(str(run/"active.lock"),timeout=0):
+                raise res.ContractError("Unreconciled sandbox run; recover before admission")
+        except Timeout:
+            pass
+        reservation=record.get("reservation")
+        if not isinstance(reservation,dict) or set(reservation)!=set(DEFAULT_LIMITS):
+            raise res.ContractError("Missing active resource reservation")
+        for key,value in reservation.items():
+            if type(value) is not int or value<=0:
+                raise res.ContractError("Invalid active resource reservation")
+            result[key]+=value
+    return result
+
+@contextmanager
+def admit(state,run,grant,record):
+    """Atomically reserve resources before any source staging or daemon command."""
+    reservation={k:(1 if k=="max_runs" else getattr(grant,k)) for k in DEFAULT_LIMITS}
+    active=None
+    try:
+        with FileLock(str(state/"admission.lock"),timeout=5):
+            maximum=limits(state)
+            current=reservations(state)
+            if any(current[k]+reservation[k]>maximum[k] for k in maximum):
+                raise res.ContractError("Aggregate sandbox resource limit exceeded")
+            run.mkdir(mode=0o700)
+            active=FileLock(str(run/"active.lock"),timeout=0)
+            active.acquire()
+            record["reservation"]=reservation
+            save(run/"run.json",record)
+            fsync_dir(state)
+        yield
+    except Timeout as exc:
+        raise res.ContractError("Sandbox admission lock unavailable") from exc
+    finally:
+        if active is not None:
+            active.release()
 
 class Duplex:
     """Bounded byte transport for a trusted protocol bridge.
@@ -295,7 +379,6 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
     state=init_state(root,state_path)
     name="aet-"+uuid.uuid4().hex
     run=state/name
-    run.mkdir(mode=0o700)
     record={"version":1,"name":name,"state":"preparing","role":role.value,
             "outcome":"blocked","cleanup_confirmed":False,"exit_code":None,
             "output_bytes":0,"authorized":False}
@@ -311,9 +394,7 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
         if left<=0:
             raise subprocess.TimeoutExpired("sandbox deadline",grant.seconds)
         return left
-    with FileLock(str(run/"active.lock"),timeout=0):
-        save(journal,record)
-        fsync_dir(state)
+    with admit(state,run,grant,record):
         try:
             record["snapshot"]=policy.snapshot(root,grant,snapshot)["sha256"]
             record["grant_sha256"]="sha256:"+project.digest(project.json_bytes(asdict(grant)))
@@ -372,26 +453,22 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
             # not merely the attached Docker CLI.
             record["state"]="cleaning"
             record["create_uncertain"]=create_uncertain
-            # Journal write errors must not prevent cleanup.
+            # Watchdog is the primary remover once armed; controller is fallback.
+            # Never require two independent removals to win the same race.
             try:
                 save(journal,record)
             finally:
-                if backend is not None:
-                    record["cleanup_confirmed"]=backend.cleanup(name,grant.cleanup_seconds) and not create_uncertain
-                else:
-                    record["cleanup_confirmed"]=True
-            if watchdog is not None:
-                # Closing the lease triggers one last idempotent removal.
-                # Failure of the watchdog is not silently treated as a pass.
-                observed=watchdog.finish(grant.cleanup_seconds)
-                record["watchdog"]=observed
-                if not observed.get("cleanup_confirmed"):
-                    record["cleanup_confirmed"]=False
-                if observed.get("trigger")=="deadline":
-                    record["outcome"]="timed_out"
-                    record["exit_code"]=None
-                elif observed.get("error") and record["outcome"]=="completed":
-                    record["outcome"]="watchdog_failed"
+                if watchdog is not None:
+                    observed=watchdog.finish(grant.cleanup_seconds)
+                    record["watchdog"]=observed
+                    record["cleanup_confirmed"]=observed.get("cleanup_confirmed") is True
+                    if observed.get("trigger")=="deadline" and record["outcome"] not in ("completed","failed","oom"):
+                        record["outcome"]="timed_out"
+                        record["exit_code"]=None
+                    if not record["cleanup_confirmed"] and record["outcome"]=="completed":
+                        record["outcome"]="watchdog_failed"
+                if not record["cleanup_confirmed"]:
+                    record["cleanup_confirmed"]=(backend.cleanup(name,grant.cleanup_seconds) if backend is not None else True) and not create_uncertain
             if channel is not None:
                 channel.finished.set()
             if proc is not None:
