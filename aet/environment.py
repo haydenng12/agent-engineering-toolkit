@@ -152,7 +152,7 @@ def plan(root,grant,mode,topology="local",registry=None):
         raise res.ContractError("Environment plan too large")
     return {**result,"plan_sha256":digest(result),"authorized":False}
 
-def run(root,state,grant,mode,approved_digest,topology="local",registry=None):
+def run(root,state,grant,mode,approved_digest,topology="local",registry=None,*,diagnostic_sink=None):
     require_digest(approved_digest)
     spec=plan(root,grant,mode,topology,registry)
     if spec["plan_sha256"]!=approved_digest:
@@ -166,8 +166,9 @@ def run(root,state,grant,mode,approved_digest,topology="local",registry=None):
         argv.extend(payload[i:i+4000] for i in range(0,len(payload),4000))
         return argv
     extra={}
+    if diagnostic_sink is not None:extra["diagnostic_sink"]=diagnostic_sink
     if topology=="sidecars" and any(s["adapter"]!="sqlite" for s in spec["services"]):
-        extra={"sidecars":spec["services"],"argv_factory":make_argv}
+        extra.update(sidecars=spec["services"],argv_factory=make_argv)
     outcome=sandbox.execute(root,state,grant,Role.IMPLEMENTER,make_argv([]),expected_manifest=spec["manifest_sha256"],expected_grant=spec["grant_sha256"],expected_snapshot=spec["snapshot_sha256"],**extra)
     return {"plan_sha256":approved_digest,"workload":outcome,
             "clean":outcome["outcome"]=="completed" and outcome["cleanup_confirmed"],

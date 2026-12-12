@@ -340,7 +340,7 @@ class Duplex:
         except queue.Empty:
             return None
 
-def drain(proc,deadline,limit,cancelled,channel=None,capture=None):
+def drain(proc,deadline,limit,cancelled,channel=None,capture=None,diagnostic=None):
     """Separate stdout and stderr; cap aggregate output and protocol input."""
     count=sent=0
     pending=b""
@@ -387,6 +387,7 @@ def drain(proc,deadline,limit,cancelled,channel=None,capture=None):
                 count+=len(data)
                 if count>limit:
                     return "output_limit",count
+                if diagnostic is not None:diagnostic(data)
                 if capture is not None and key.fileobj is proc.stdout:
                     if len(capture)+len(data)>8*1024*1024:
                         return "output_limit",count
@@ -397,7 +398,7 @@ def drain(proc,deadline,limit,cancelled,channel=None,capture=None):
                     except queue.Full:
                         return "transport_backpressure",count
 
-def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False,expected_manifest=None,expected_grant=None,expected_snapshot=None,sidecars=None,argv_factory=None):
+def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False,expected_manifest=None,expected_grant=None,expected_snapshot=None,sidecars=None,argv_factory=None,diagnostic_sink=None):
     root=project.root_path(root)
     argv=command(argv)
     if sidecars is not None and (docker_factory is not Docker or export or channel is not None or argv_factory is None):
@@ -420,6 +421,7 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
     journal=run/"run.json"
     snapshot=run/"source"
     proc=None
+    service_processes=[]
     watchdog=None
     backend=None
     started=time.monotonic()
@@ -455,7 +457,7 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                 watchdog=Watchdog(state,name,started+grant.seconds,grant.cleanup_seconds)
                 watchdog.ready(min(5,remaining()))
                 create_uncertain=True
-                work_grant,network,descriptors=start_services(backend,name,grant,sidecars,remaining,watchdog)
+                work_grant,network,descriptors=start_services(backend,name,grant,sidecars,remaining,watchdog,diagnostic_sink,service_processes)
                 argv=command(argv_factory(descriptors))
                 if watchdog.proc.poll() is not None:
                     raise res.ContractError("Service watchdog stopped before workload creation")
@@ -479,7 +481,8 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                 proc=backend.start(name,channel is not None)
                 def stop():
                     return cancelled() or (watchdog is not None and watchdog.proc.poll() is not None)
-                status,count=drain(proc,started+grant.seconds,grant.log_mib*policy.MIB,stop,channel,capture)
+                status,count=drain(proc,started+grant.seconds,grant.log_mib*policy.MIB,stop,channel,capture,
+                                   (lambda data:diagnostic_sink("workload",data)) if diagnostic_sink else None)
                 if time.monotonic()>=started+grant.seconds:
                     status="timed_out"
                 elif watchdog is not None and watchdog.proc.poll() is not None:
@@ -553,6 +556,14 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                 for stream in (proc.stdin,proc.stdout,proc.stderr):
                     if stream:
                         stream.close()
+            for attached,thread in service_processes:
+                if attached.poll() is None:attached.kill()
+                try:attached.wait(timeout=5)
+                except subprocess.TimeoutExpired:record["cleanup_confirmed"]=False
+                thread.join(timeout=2)
+                if thread.is_alive():record["cleanup_confirmed"]=False
+                for stream in (attached.stdout,attached.stderr):
+                    if stream:stream.close()
             if record["outcome"]!="completed" or not record["cleanup_confirmed"]:
                 (run/"proposal.json").unlink(missing_ok=True)
                 record.pop("proposal_sha256",None)

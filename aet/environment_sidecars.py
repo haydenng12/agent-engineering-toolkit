@@ -9,6 +9,7 @@ import base64
 import re
 import secrets
 import time
+import threading
 from importlib.resources import files
 from contracts import res
 
@@ -65,7 +66,7 @@ def group_cleanup(backend,run,state,seconds):
         clean=backend.cleanup(name,remaining) and clean
     return clean
 
-def start(backend,run,grant,services,remaining,watchdog):
+def start(backend,run,grant,services,remaining,watchdog,diagnostic_sink=None,attached=None):
     from . import sandbox as sb
     main,grants=allocation(grant,services)
     desc=descriptors(services)
@@ -88,9 +89,26 @@ def start(backend,run,grant,services,remaining,watchdog):
         backend.require(args,timeout=min(15,remaining()))
         info=backend.inspect(name,timeout=min(10,remaining()))
         sb.assert_config(info,g,None,network=network,entrypoint=entry)
-        backend.require(["start",name],timeout=min(10,remaining()))
-        if not backend.inspect(name,timeout=min(10,remaining()))["State"]["Running"]:
-            raise res.ContractError("Service container exited before readiness")
+        if diagnostic_sink is None:
+            backend.require(["start",name],timeout=min(10,remaining()))
+            if not backend.inspect(name,timeout=min(10,remaining()))["State"]["Running"]:
+                raise res.ContractError("Service container exited before readiness: "+s["id"])
+        else:
+            # Trusted synthetic qualification only. Same container security settings,
+            # bounded live stream, no Docker log files or persisted raw diagnostics.
+            proc=backend.start(name)
+            def read(p=proc,label=s["id"]):
+                sb.drain(p,time.monotonic()+grant.seconds,grant.log_mib*1024*1024,lambda:False,
+                         diagnostic=lambda data:diagnostic_sink(label,data))
+            thread=threading.Thread(target=read,daemon=True)
+            attached.append((proc,thread));thread.start()
+            until=time.monotonic()+min(10,remaining())
+            while not backend.inspect(name,timeout=min(10,remaining()))["State"]["Running"]:
+                if proc.poll() is not None or time.monotonic()>=until:
+                    thread.join(timeout=1)
+                    raise res.ContractError("Service container exited before readiness: "+s["id"])
+                time.sleep(.05)
+
         if network=="none":
             ident=info["Id"]
             if not re.fullmatch(r"[a-f0-9]{64}",ident):raise res.ContractError("Invalid service container identity")

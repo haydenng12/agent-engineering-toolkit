@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import re
+import threading
 import unittest
 from aet import environment as e,project,sandbox,sandbox_policy as sp
 from contracts import res
@@ -45,7 +47,17 @@ class Advanced(unittest.TestCase):
                 "seconds":180,"cleanup_seconds":30,"memory_mib":3072,"cpu_millicores":3000,"pids":384,"disk_mib":1536,"log_mib":4}).encode())
             try:
                 plan=e.plan(root,grant,"full","sidecars",registry)
-                result=e.run(root,state,grant,"full",plan["plan_sha256"],"sidecars",registry)
+                traces={};lock=threading.Lock()
+                def capture(label,data):
+                    with lock:
+                        traces[label]=(traces.get(label,b"")+data)[-8192:]
+                result=e.run(root,state,grant,"full",plan["plan_sha256"],"sidecars",registry,diagnostic_sink=capture)
+                if not result["clean"]:
+                    for label,raw in traces.items():
+                        message=raw.decode("utf-8","replace")
+                        message=re.sub(r"[0-9a-f]{48,64}","[ephemeral-redacted]",message)
+                        message=re.sub(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+","[jwt-redacted]",message)
+                        print("Synthetic diagnostic",label,message,flush=True)
                 print("Advanced qualification:",json.dumps(result),flush=True)
                 self.assertTrue(result["clean"],result)
             finally:
