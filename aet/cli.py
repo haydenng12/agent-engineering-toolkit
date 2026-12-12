@@ -55,14 +55,26 @@ def main(argv=None):
             p.add_argument("--apply",action="store_true")
             p.add_argument("--layout",choices=["icm","res"],default="icm",help="ICM primary; legacy RES compatibility")
     icm=sub.add_parser("icm",help="Migrate engineering knowledge to ICM")
-    icm.add_argument("operation",choices=["migrate","map"])
+    icm.add_argument("operation",choices=["migrate","map","analyze","upstream"])
     icm.add_argument("--changed",action="append",default=[],help="Explicit changed repository-relative path for advisory impact map")
+    icm.add_argument("--source-file",action="append",default=[])
+    icm.add_argument("--python-root",action="append",default=[])
+    icm.add_argument("--typescript-archive",type=Path)
     icm.add_argument("--apply",action="store_true")
     icm.add_argument("--approve-digest")
     context=sub.add_parser("context",help="Plan or prepare a scoped ICM task workspace")
-    context.add_argument("operation",choices=["plan","prepare"])
-    context.add_argument("--role",choices=["explorer","implementer","reviewer"],required=True)
-    context.add_argument("--task",type=Path,required=True,help="Operator-owned task JSON outside the project")
+    context.add_argument("operation",choices=["plan","prepare","check","walk","visualize"])
+    context.add_argument("--role",choices=["explorer","implementer","reviewer"])
+    context.add_argument("--task",type=Path,help="Operator-owned task JSON outside the project")
+    context.add_argument("--template",choices=["bugfix","feature","audit","exploration"])
+    context.add_argument("--workflow",type=Path)
+    context.add_argument("--stage")
+    context.add_argument("--changed",action="append",default=[])
+    context.add_argument("--source-file",action="append",default=[])
+    context.add_argument("--python-root",action="append",default=[])
+    context.add_argument("--typescript-archive",type=Path)
+    context.add_argument("--delivery",choices=["eager","progressive"],default="eager")
+    context.add_argument("--report",type=Path)
     context.add_argument("--artifacts",type=Path,help="Operator-owned directory of digest-named working artifacts")
     context.add_argument("--reference",action="append",default=[])
     context.add_argument("--max-bytes",type=int,default=32768)
@@ -169,22 +181,39 @@ def main(argv=None):
                 **project.initialize(root,proposal,apply=args.apply,layout=args.layout),
                 "hints":proposal["hints"],"authorized":False}
         elif args.action=="icm":
-            from . import icm
-            if args.operation=="map":
+            from . import icm,icm_upstream,dependency_analysis
+            if args.operation=="upstream":
+                result=icm_upstream.distribution()[0]
+            elif args.operation in ("map","analyze"):
                 from . import context_map
-                if args.apply or args.approve_digest:raise res.ContractError("Context map is read-only")
-                result=context_map.impact(project.load(root),args.changed)
+                if args.apply or args.approve_digest:raise res.ContractError("Context analysis is read-only")
+                analysis=dependency_analysis.analyze(root,args.source_file,python_roots=args.python_root or ["."] ,typescript_archive=args.typescript_archive) if args.source_file else None
+                if args.operation=="analyze":
+                    if analysis is None:raise res.ContractError("Select source files")
+                    result=analysis
+                else:result=context_map.impact(project.load(root),args.changed,analysis=analysis)
             else:
-                if args.changed:raise res.ContractError("Changed paths are for context map")
+                if args.changed or args.source_file:raise res.ContractError("Changed paths are for context analysis")
                 result=icm.migration(root,apply=args.apply,approved_digest=args.approve_digest)
         elif args.action=="context":
-            from . import context_workspace
-            if args.operation=="plan":
-                result=context_workspace.plan(root,args.role,args.task,args.reference,args.max_bytes,artifact_store=args.artifacts)
+            from . import context_workspace as cw,context_report,dependency_analysis
+            if args.operation in ("walk","visualize"):
+                if args.output is None or not args.approve_digest:raise res.ContractError("Context inspection requires workspace and approved digest")
+                if args.operation=="walk":result=cw.walk(args.output,args.approve_digest)
+                else:
+                    if args.report is None:raise res.ContractError("Visualization requires --report")
+                    result=context_report.write(root,args.output,args.approve_digest,args.report)
             else:
-                if args.output is None or not args.approve_digest:
-                    raise res.ContractError("Context preparation requires output and exact preview digest")
-                result=context_workspace.prepare(root,args.role,args.task,args.reference,args.max_bytes,args.output,args.approve_digest,artifact_store=args.artifacts)
+                if args.role is None or args.task is None:raise res.ContractError("Context planning requires role and task")
+                analysis=dependency_analysis.analyze(root,args.source_file,python_roots=args.python_root or ["."],typescript_archive=args.typescript_archive) if args.source_file else None
+                options=dict(artifact_store=args.artifacts,template=args.template,workflow_path=args.workflow,stage_id=args.stage,
+                             changed=args.changed,delivery=args.delivery,analysis=analysis)
+                if args.operation=="plan":
+                    result=cw.plan(root,args.role,args.task,args.reference,args.max_bytes,**options)
+                else:
+                    if args.output is None or not args.approve_digest:raise res.ContractError("Context operation requires workspace and approved digest")
+                    if args.operation=="prepare":result=cw.prepare(root,args.role,args.task,args.reference,args.max_bytes,args.output,args.approve_digest,**options)
+                    else:result=cw.freshness(root,args.output,args.approve_digest,args.role,args.task,args.reference,args.max_bytes,**options)
         elif args.action=="explore":
             from . import exploration
             if args.operation=="plan":
