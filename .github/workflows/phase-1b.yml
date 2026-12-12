@@ -1,0 +1,106 @@
+name: AET onboarding and compatibility
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  onboarding:
+    if: github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        python: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))) && '["3.10","3.11","3.12","3.13"]' || '["3.12"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ matrix.python }}
+      - run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-runtime.lock -r requirements-build.lock
+      - run: python -m pip install --no-deps --no-build-isolation .
+      - run: python -m pip check
+      - run: python -m coverage run --branch --include="aet/*" -m unittest discover -s tests/onboarding -v
+      - run: python -m coverage report -m
+      - run: python -m coverage json -o coverage-onboarding.json
+      - run: python tests/onboarding/check_coverage.py
+      - name: RES contracts on certification matrix
+        if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/')))
+        run: python -m coverage run --branch --include=contracts/res.py -m unittest discover -s tests/contracts -v
+      - name: Collect RES coverage on certification matrix
+        if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/')))
+        run: python -m coverage json -o coverage-contracts.json
+      - name: Enforce RES coverage on certification matrix
+        if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/')))
+        run: python tests/contracts/check_coverage.py
+      - name: Verify installed CLI from outside checkout
+        run: aet compatibility
+        working-directory: ${{ runner.temp }}
+      - name: Verify packaged schema from outside checkout
+        run: python -m contracts.res --help
+        working-directory: ${{ runner.temp }}
+  node:
+    if: github.event.repository.private == false && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))))
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: >-
+        ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))) && '{"include":[{"os":"ubuntu-latest","node":"22.11.0","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"ubuntu-latest","node":"22.11.0","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"ubuntu-latest","node":"22.14.0","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"ubuntu-latest","node":"22.14.0","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"ubuntu-latest","node":"24.11.1","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"ubuntu-latest","node":"24.11.1","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"windows-latest","node":"22.11.0","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"windows-latest","node":"22.11.0","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"windows-latest","node":"22.14.0","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"windows-latest","node":"22.14.0","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"windows-latest","node":"24.11.1","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"windows-latest","node":"24.11.1","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"macos-latest","node":"22.11.0","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"macos-latest","node":"22.11.0","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"macos-latest","node":"22.14.0","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"macos-latest","node":"22.14.0","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"},{"os":"macos-latest","node":"24.11.1","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"},{"os":"macos-latest","node":"24.11.1","tier":"upper","npm":"11.6.2","pnpm":"10.11.0","classic":"1.22.22","modern":"4.9.2"}]}' || '{"include":[{"os":"ubuntu-latest","node":"22.14.0","tier":"minimum","npm":"10.9.2","pnpm":"9.15.9","classic":"1.22.19","modern":"4.6.0"}]}') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-runtime.lock -r requirements-build.lock
+      - run: python -m pip install --no-deps --no-build-isolation .
+      - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager npm --version ${{ matrix.npm }}
+      - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager pnpm --version ${{ matrix.pnpm }}
+      - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager yarn-classic --version ${{ matrix.classic }}
+      - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager yarn-modern --version ${{ matrix.modern }}
+  python-managers:
+    if: github.event.repository.private == false && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))))
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        python: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))) && '["3.10","3.11","3.12","3.13"]' || '["3.12"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ matrix.python }}
+      - run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-runtime.lock -r requirements-build.lock
+      - run: python -m pip install --no-deps --no-build-isolation .
+      - run: >-
+          python -m pip download --only-binary=:all: --no-deps -d wheelhouse pip==25.1.1
+      - run: python tests/compatibility/python_real.py --manager pip
+        env:
+          AET_WHEELHOUSE: ${{ github.workspace }}/wheelhouse
+      - run: python -m pip install uv==0.7.22
+      - run: python tests/compatibility/python_real.py --manager uv
+      - run: python -m pip install poetry==2.1.3
+      - run: python tests/compatibility/python_real.py --manager poetry

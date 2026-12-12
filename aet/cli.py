@@ -1,0 +1,129 @@
+"""Installable Phase 1B CLI. All verification commands are plans only."""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+from contracts import res
+from . import project, adapters, transactions, questionnaire
+
+
+def verify_plan(root, mode):
+    root = project.root_path(root)
+    bundle = project.load(root)
+    result = res.readiness(bundle,"verify")
+    blockers = list(result["blockers"])
+    checks = []
+    runtimes = []
+    if not blockers:
+        for runtime in res.get(bundle,"environment","runtimes"):
+            try:
+                plan = adapters.resolve(runtime)
+                plan["lockfile_sha256"]=project.digest(project.read_bytes(root,plan["lockfile"]))
+                runtimes.append(plan)
+            except (OSError,res.ContractError) as exc:
+                blockers.append(f"{runtime['id']}: {exc}")
+        for check in res.get(bundle,"verification","checks"):
+            if mode not in check["profiles"]:
+                continue
+            if not project.path_at(root,check["command"]["cwd"]).is_dir():
+                blockers.append(f"{check['id']}: working directory missing")
+            checks.append(check)
+        if not checks:
+            blockers.append("No checks selected")
+    changes = project.drift(root)["changes"]
+    if any(c["path"] != "README.md" for c in changes):
+        blockers.append("Discovery source drift; reconcile the declarations before execution planning")
+    return {"mode":mode,"ready_for_planning":not blockers,"authorized":False,
+            "drift":changes,
+            "execution":"not implemented; requires Phase 1C sandbox",
+            "blockers":blockers,"runtimes":runtimes,"checks":checks,
+            "setup":res.get(bundle,"environment","setup") if not blockers else None,
+            "services":res.get(bundle,"environment","services") if mode=="full" and not blockers else [],
+            "migrations":res.get(bundle,"environment","migrations") if mode=="full" and not blockers else [],
+            "seed":res.get(bundle,"environment","seed") if mode=="full" and not blockers else []}
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(prog="aet",description=__doc__)
+    parser.add_argument("--project",type=Path,default=Path("."))
+    sub=parser.add_subparsers(dest="action",required=True)
+    for name in ("init","onboard","discover"):
+        p=sub.add_parser(name)
+        p.add_argument("--location",action="append",default=None,help="Explicit repository-relative config directory")
+        if name!="discover":
+            p.add_argument("--apply",action="store_true")
+    sub.add_parser("validate")
+    recovery=sub.add_parser("recover")
+    recovery.add_argument("--apply",action="store_true")
+    questions=sub.add_parser("configure")
+    questions.add_argument("--answers",type=Path,help="JSON answers file instead of interactive prompts")
+    questions.add_argument("--apply",action="store_true")
+    doctor=sub.add_parser("doctor")
+    doctor.add_argument("--operation",choices=["docs","verify","services","review","release"],default="verify")
+    docs=sub.add_parser("docs")
+    docs_sub=docs.add_subparsers(dest="docs_action",required=True)
+    sync=docs_sub.add_parser("sync")
+    sync.add_argument("--apply",action="store_true")
+    drift=sub.add_parser("drift")
+    drift.add_argument("--acknowledge",metavar="REASON")
+    drift.add_argument("--apply",action="store_true")
+    drift.add_argument("--location",action="append",help="Add explicitly reviewed configuration directory")
+    field=sub.add_parser("set-field")
+    field.add_argument("domain",choices=res.DOMAINS)
+    field.add_argument("field")
+    field.add_argument("--value-json",default="null")
+    field.add_argument("--status",choices=["confirmed","inferred","unknown","not_applicable","stale"],required=True)
+    field.add_argument("--source")
+    field.add_argument("--reason")
+    field.add_argument("--apply",action="store_true")
+    sub.add_parser("compatibility")
+    verify=sub.add_parser("verify")
+    mode=verify.add_mutually_exclusive_group()
+    mode.add_argument("--quick",action="store_const",const="quick",dest="mode")
+    mode.add_argument("--full",action="store_const",const="full",dest="mode")
+    verify.set_defaults(mode="full")
+    verify.add_argument("--plan",action="store_true",required=True)
+    args=parser.parse_args(argv)
+    try:
+        root=args.project
+        if args.action=="compatibility":
+            result=adapters.MATRIX
+        elif args.action in ("init","onboard","discover"):
+            if args.action=="init":
+                proposal=project.discover(root,["."])
+                if proposal["sources"]:
+                    raise res.ContractError("Existing configuration detected; use onboard")
+            else:
+                proposal=project.discover(root,args.location or ["."])
+            result=proposal if args.action=="discover" else {
+                **project.initialize(root,proposal,apply=args.apply),
+                "hints":proposal["hints"],"authorized":False}
+        elif args.action=="recover":
+            result=transactions.recover(root,apply=args.apply)
+        elif args.action=="configure":
+            result=questionnaire.configure(root,args.answers,apply=args.apply)
+        elif args.action=="validate":
+            project.load(root)
+            result={"valid":True,"authorized":False}
+        elif args.action=="doctor":
+            result=res.readiness(project.load(root),args.operation)
+        elif args.action=="docs":
+            result=project.sync_docs(root,apply=args.apply)
+        elif args.action=="drift":
+            if (args.apply or args.location) and not args.acknowledge:
+                raise res.ContractError("--apply requires --acknowledge REASON")
+            result=project.acknowledge_drift(root,args.acknowledge,apply=args.apply,locations=args.location) if args.acknowledge else project.drift(root)
+        elif args.action=="set-field":
+            result=project.set_field(root,args.domain,args.field,json.loads(args.value_json),args.status,args.source,args.reason,apply=args.apply)
+        else:
+            result=verify_plan(root,args.mode)
+        print(json.dumps(result,indent=2,ensure_ascii=True))
+        return int(result.get("ready_for_planning") is False or result.get("clean") is False)
+    except (OSError,ValueError,UnicodeError) as exc:
+        print(f"aet: {exc}",file=sys.stderr)
+        return 2
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

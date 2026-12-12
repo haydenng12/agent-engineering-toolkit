@@ -13,7 +13,11 @@ import yaml
 
 DOMAINS = ("project", "architecture", "environment", "verification", "policy", "review")
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schemas" / "res-v1.schema.json"
-SCHEMA = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+if SCHEMA_PATH.is_file():
+    SCHEMA = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+else:
+    from importlib.resources import files
+    SCHEMA = json.loads(files("aet_schema_data").joinpath("res-v1.schema.json").read_text(encoding="utf-8"))
 VALIDATOR = Draft202012Validator(SCHEMA)
 MAX_BYTES = 256 * 1024
 BEGIN = "<!-- AET:RES:BEGIN -->"

@@ -1,0 +1,31 @@
+name: Wheel hash candidates
+on:
+  workflow_dispatch:
+  push:
+    branches: ['wheel-lock-review/**']
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  collect:
+    if: github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ['3.10', '3.11', '3.12', '3.13']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ matrix.python }}
+      - run: >-
+          python -m pip download --only-binary=:all: --no-deps -r requirements-runtime.txt -r requirements-build.txt -d wheelhouse
+      - run: python tools/collect_wheel_hashes.py wheelhouse
