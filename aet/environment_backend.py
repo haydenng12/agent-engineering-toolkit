@@ -19,7 +19,7 @@ class DockerBackend:
             allocation(grant,spec["services"])
             ports(spec["services"])
 
-    def execute(self,root,state,grant,spec,diagnostic_sink=None):
+    def execute(self,root,state,grant,spec,diagnostic_sink=None,*,stream_sink=None):
         runner=files("aet").joinpath("environment_mock_worker.py").read_text(encoding="utf-8")+"\n"+files("aet").joinpath("environment_worker.py").read_text(encoding="utf-8")
         def make_argv(descriptors):
             payload=base64.b64encode((runner+"\nmain("+repr(json.dumps({**spec,"sidecar_connections":descriptors},ensure_ascii=True))+")\n").encode()).decode()
@@ -28,6 +28,7 @@ class DockerBackend:
             argv.extend(payload[i:i+4000] for i in range(0,len(payload),4000))
             return argv
         extra={}
+        if stream_sink is not None:extra["stream_sink"]=stream_sink
         if diagnostic_sink is not None:extra["diagnostic_sink"]=diagnostic_sink
         if spec["topology"]=="sidecars" and any(s["adapter"]!="sqlite" for s in spec["services"]):
             extra.update(sidecars=spec["services"],argv_factory=make_argv)

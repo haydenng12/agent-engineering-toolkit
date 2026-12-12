@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-from aet import cli, context_workspace, project, verification as v, verification_cli as vc
+from aet import cli, context_workspace, project, verification_cli as vc
 from aet import verification_evidence as e
 from aet.environment_contract import digest
 from contracts import res
@@ -126,7 +126,7 @@ class ControllerTests(unittest.TestCase):
             if "environment_lock" in kwargs:
                 rec["environment_lock_sha256"]=kwargs["environment_lock"]["lock_sha256"]
             else:
-                kwargs["stdout_sink"](b"42\n")
+                kwargs["stream_sink"]("stdout", b"42\n")
             return rec
         execute=self.start_patch("aet.sandbox.execute",side_effect=workload)
         self.invoke("run",*runopts,*options,"--approved-plan",digest("wrong"),expected=2)

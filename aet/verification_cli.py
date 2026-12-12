@@ -4,7 +4,6 @@ import os
 import stat
 from tempfile import TemporaryDirectory
 
-from contracts import res
 from . import project, sandbox, sandbox_policy, verification
 from . import verification_evidence as evidence
 from .environment_contract import digest
@@ -16,16 +15,16 @@ def trusted_file(root, path, private=False):
     path = sandbox_policy.external_path(path, root)
     info = path.stat()
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise res.ContractError("Operator input must be a regular unlinked file")
+        raise evidence.VerificationError("Operator input must be a regular file with a single hard link")
     if os.name == "posix":
         owners = (0, os.getuid())
         if info.st_uid not in owners or info.st_mode & (0o077 if private else 0o022):
-            raise res.ContractError("Unsafe operator file permissions")
+            raise evidence.VerificationError("Unsafe operator file permissions")
         for parent in path.parents:
             parent_info = parent.stat()
             sticky_tmp = parent_info.st_uid == 0 and bool(parent_info.st_mode & stat.S_ISVTX)
             if parent_info.st_uid not in owners or (parent_info.st_mode & 0o022 and not sticky_tmp):
-                raise res.ContractError("Unsafe operator directory ancestry")
+                raise evidence.VerificationError("Unsafe operator directory ancestry")
     return path
 
 
@@ -70,7 +69,7 @@ def dispatch(root, args):
     def check(package):
         verification.fields(package, "plan attestation")
         if digest(package["plan"]) != expected:
-            raise res.ContractError("Plan differs from operator approval")
+            raise evidence.VerificationError("Plan differs from operator approval")
         return evidence.verify(package["attestation"], package["plan"], rules, nonce, signers)
 
     if args.operation == "check":
@@ -85,11 +84,11 @@ def dispatch(root, args):
                 evidence.publish(directory, package, filename)
             except FileExistsError:
                 if digest(evidence.load(directory / filename)) != identity:
-                    raise res.ContractError("Conflicting evidence in export store")
+                    raise evidence.VerificationError("Conflicting evidence in export store")
             result["export"] = str(directory / filename)
         if args.stage_dir:
             if rules["stage"] is None:
-                raise res.ContractError("Verified ICM summary requires a context-bound verifier stage")
+                raise evidence.VerificationError("Verified ICM summary requires a context-bound verifier stage")
             store = sandbox.init_state(root, args.stage_dir)
             target = store / (rules["stage"] + "-" + identity[7:])
             # Publish the pair together. Consumers must still check the envelope
@@ -117,7 +116,7 @@ def dispatch(root, args):
     if args.operation == "plan":
         return {"plan": planned, "plan_sha256": digest(planned), "authorized": False}
     if digest(planned) != expected:
-        raise res.ContractError("Plan differs from operator approval")
+        raise evidence.VerificationError("Plan differs from operator approval")
     key = trusted_file(root, args.signing_key, private=True)
     state = sandbox.init_state(root, args.state)
     directory = state / ("verification-" + nonce)

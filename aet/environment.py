@@ -158,7 +158,7 @@ def plan(root,grant,mode,topology="local",registry=None,*,backend=None):
         raise res.ContractError("Environment plan too large")
     return {**result,"plan_sha256":digest(result),"authorized":False}
 
-def run(root,state,grant,mode,approved_digest,topology="local",registry=None,*,diagnostic_sink=None,backend=None):
+def run(root,state,grant,mode,approved_digest,topology="local",registry=None,*,diagnostic_sink=None,backend=None,stream_sink=None):
     from .environment_backend import DockerBackend
     from .environment_contract import observation
     require_digest(approved_digest)
@@ -166,5 +166,8 @@ def run(root,state,grant,mode,approved_digest,topology="local",registry=None,*,d
     spec=plan(root,grant,mode,topology,registry,backend=backend)
     if spec["plan_sha256"]!=approved_digest:
         raise res.ContractError("Environment plan changed or approval mismatch")
-    outcome=backend.execute(root,state,grant,spec,diagnostic_sink)
+    if stream_sink is None:
+        outcome=backend.execute(root,state,grant,spec,diagnostic_sink)
+    else:
+        outcome=backend.execute(root,state,grant,spec,diagnostic_sink,stream_sink=stream_sink)
     return observation(spec,outcome)

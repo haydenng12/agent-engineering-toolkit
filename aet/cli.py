@@ -330,7 +330,17 @@ def main(argv=None):
         print(json.dumps(result,indent=2,ensure_ascii=True))
         return int(result.get("ready_for_planning") is False or result.get("clean") is False)
     except (OSError,ValueError,UnicodeError) as exc:
-        print(f"aet: {exc}",file=sys.stderr)
+        if args.action == "verification":
+            from .verification_evidence import VerificationError
+            if isinstance(exc, FileExistsError):
+                message = "Challenge or publication already exists"
+            elif isinstance(exc, VerificationError):
+                message = str(exc)
+            else:
+                message = f"{args.operation} blocked while validating inputs, infrastructure or storage ({type(exc).__name__})"
+            print("aet: " + message, file=sys.stderr)
+        else:
+            print(f"aet: {exc}",file=sys.stderr)
         return 2
 
 

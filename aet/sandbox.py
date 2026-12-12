@@ -349,7 +349,7 @@ class Duplex:
         except queue.Empty:
             return None
 
-def drain(proc,deadline,limit,cancelled,channel=None,capture=None,diagnostic=None,stdout_sink=None):
+def drain(proc,deadline,limit,cancelled,channel=None,capture=None,diagnostic=None,stream_sink=None):
     """Separate stdout and stderr; cap aggregate output and protocol input."""
     count=sent=0
     pending=b""
@@ -396,7 +396,8 @@ def drain(proc,deadline,limit,cancelled,channel=None,capture=None,diagnostic=Non
                 count+=len(data)
                 if count>limit:
                     return "output_limit",count
-                if stdout_sink is not None and key.fileobj is proc.stdout:stdout_sink(data)
+                if stream_sink is not None:
+                    stream_sink("stdout" if key.fileobj is proc.stdout else "stderr", data)
                 if diagnostic is not None:diagnostic(data)
                 if capture is not None and key.fileobj is proc.stdout:
                     if len(capture)+len(data)>8*1024*1024:
@@ -408,7 +409,7 @@ def drain(proc,deadline,limit,cancelled,channel=None,capture=None,diagnostic=Non
                     except queue.Full:
                         return "transport_backpressure",count
 
-def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False,expected_manifest=None,expected_grant=None,expected_snapshot=None,sidecars=None,argv_factory=None,diagnostic_sink=None,environment_lock=None,stdout_sink=None):
+def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False,expected_manifest=None,expected_grant=None,expected_snapshot=None,sidecars=None,argv_factory=None,diagnostic_sink=None,environment_lock=None,stream_sink=None):
     root=project.root_path(root)
     argv=command(argv)
     if sidecars is not None and (docker_factory is not Docker or export or channel is not None or argv_factory is None):
@@ -502,7 +503,7 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                 def stop():
                     return cancelled() or (watchdog is not None and watchdog.proc.poll() is not None)
                 status,count=drain(proc,started+grant.seconds,grant.log_mib*policy.MIB,stop,channel,capture,
-                                   (lambda data:diagnostic_sink("workload",data)) if diagnostic_sink else None, stdout_sink)
+                                   (lambda data:diagnostic_sink("workload",data)) if diagnostic_sink else None, stream_sink)
                 if time.monotonic()>=started+grant.seconds:
                     status="timed_out"
                 elif watchdog is not None and watchdog.proc.poll() is not None:

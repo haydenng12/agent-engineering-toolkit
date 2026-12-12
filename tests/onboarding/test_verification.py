@@ -58,7 +58,7 @@ class EvidenceTests(unittest.TestCase):
         broken["statement"]["started"] -= 1
         with self.assertRaises(res.ContractError):
             self.check(broken)
-        for sig in ("", "bogus", None):
+        for sig in ("", "bogus", None, bundle["signature"] + "suffix"):
             with self.assertRaises(res.ContractError):
                 self.check({**bundle, "signature": sig})
         self.allowed.write_text("other " + self.key.with_suffix(".pub").read_text())
