@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   onboarding:
-    if: github.event.repository.private == false
+    if: toJSON(github.event.repository.private) == 'false'
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -30,6 +30,7 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r requirements-runtime.lock -r requirements-build.lock
       - run: python -m pip install --no-deps --no-build-isolation .
       - run: python -m pip check
+      - run: python tools/check_ci_cost_policy.py
       - run: python -m coverage run --branch --include="aet/*" -m unittest discover -s tests/onboarding -v
       - run: python -m coverage report -m
       - run: python -m coverage json -o coverage-onboarding.json
@@ -50,7 +51,7 @@ jobs:
         run: python -m contracts.res --help
         working-directory: ${{ runner.temp }}
   node:
-    if: github.event.repository.private == false && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))))
+    if: toJSON(github.event.repository.private) == 'false' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))))
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -76,7 +77,7 @@ jobs:
       - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager yarn-classic --version ${{ matrix.classic }}
       - run: python tests/compatibility/node_real.py --node-version ${{ matrix.node }} --manager yarn-modern --version ${{ matrix.modern }}
   python-managers:
-    if: github.event.repository.private == false && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))))
+    if: toJSON(github.event.repository.private) == 'false' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/certify/'))))
     strategy:
       fail-fast: false
       max-parallel: 3

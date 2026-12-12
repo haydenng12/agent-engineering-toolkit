@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   contracts:
-    if: github.event.repository.private == false && !startsWith(github.ref, 'refs/heads/certify/')
+    if: toJSON(github.event.repository.private) == 'false' && !startsWith(github.ref, 'refs/heads/certify/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
