@@ -265,7 +265,6 @@ def initialize(root, proposal, *, apply=False):
               [f"{BASE}/discovery.json"], "readme_changed": new != old, "applied": False}
     if not apply:
         return output
-    from . import transactions
     with edit_lock(root):
         if transactions.pending(root) or dest.exists() or readme_bytes(root) != old:
             raise ContractError("Repository changed or recovery pending")
@@ -290,7 +289,8 @@ def sync_docs(root, *, apply=False):
         with edit_lock(root):
             if load(root) != bundle:
                 raise ContractError("Manifest changed since planning")
-            atomic_write(root/"README.md", new, old)
+            from . import transactions
+            transactions.commit_locked(root,{"README.md":(old,new)})
     return {"changed": changed, "applied": bool(changed and apply)}
 
 
@@ -357,7 +357,8 @@ def acknowledge_drift(root, reason, *, apply=False, locations=None):
                     current=digest(read_bytes(root,name)) if p.is_file() else None
                     if current!=sources.get(name):
                         raise ContractError("Source changed during acknowledgement")
-            atomic_write(baseline,json_bytes(updated),original)
+            from . import transactions
+            transactions.commit_locked(root,{BASE+"/discovery.json":(original,json_bytes(updated))})
     return {"applied":apply,"changes":status["changes"],"authorized":False,
             "warning":"Source baseline only; manifest declarations and permissions unchanged"}
 
@@ -366,19 +367,19 @@ def set_field(root, domain, field, value, status, source, reason, *, apply=False
     """Explicitly edit one typed record; no authority is established."""
     root=root_path(root)
     bundle=load(root)
+    original=json_bytes(bundle)
     if domain not in res.DOMAINS or field not in bundle[domain] or field=="schema_version":
         raise ContractError("Unknown domain field")
     old=read_bytes(root,f"{BASE}/{domain}.yaml",res.MAX_BYTES)
     bundle[domain][field]={"status":status,"value":value,"source":source,"reason":reason}
     res.validate(bundle)
-    target=path_at(root,f"{BASE}/{domain}.yaml")
     if apply:
         with edit_lock(root):
             # Validate the entire current bundle again; compare target bytes.
             current=load(root)
-            current[domain][field]=bundle[domain][field]
-            if current!=bundle:
+            if json_bytes(current)!=original:
                 raise ContractError("Another manifest changed since planning")
-            atomic_write(target,json_bytes(bundle[domain]),old)
+            from . import transactions
+            transactions.commit_locked(root,{f"{BASE}/{domain}.yaml":(old,json_bytes(bundle[domain]))})
     return {"domain":domain,"field":field,"status":status,"applied":apply,
             "readme_sync_required":True,"authorized":False}

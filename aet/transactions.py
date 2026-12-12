@@ -2,7 +2,6 @@
 import base64
 import json
 import os
-from pathlib import Path
 
 from contracts import res
 from . import project
@@ -46,7 +45,7 @@ def pending(root):
 def parse(root):
     try:
         record = json.loads(project.read_bytes(root,JOURNAL,LIMIT))
-        if set(record) != {"version","created_directory","files"} or record["version"] != 1 or type(record["created_directory"]) is not bool:
+        if not isinstance(record,dict) or set(record) != {"version","created_directory","files"} or type(record["version"]) is not int or record["version"] != 1 or type(record["created_directory"]) is not bool:
             raise ValueError("bad journal")
         if not isinstance(record["files"],dict) or not record["files"] or not set(record["files"]) <= ALLOWED:
             raise ValueError("bad paths")
@@ -67,8 +66,10 @@ def parse(root):
 
 def recover(root, *, apply=False):
     root=project.root_path(root)
+    if not apply:
+        return recover_locked(root,apply=False)
     with project.edit_lock(root):
-        return recover_locked(root,apply=apply)
+        return recover_locked(root,apply=True)
 
 
 def recover_locked(root, *, apply=False):
