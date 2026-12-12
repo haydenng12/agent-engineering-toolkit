@@ -22,3 +22,5 @@ Run from the toolkit repository:
 The incomplete fixture is intentionally structurally valid but not ready to plan verification. The service fixture is illustrative, not a runnable application, and is blocked for review and release until trusted evidence configuration is declared. The commands do not execute project scripts, install into a target, modify a README, or authorize an agent. Reference output is to stdout only.
 
 Exit codes: 0 valid/ready or successful render/proposal; 1 valid but blocked readiness; 2 invalid or inaccessible input. The future installable CLI is Phase 1B.
+
+See the [structured README excerpt](structured-readme-example.md) and [complete generated incomplete-project fixture](../../fixtures/res-v1/incomplete/README.md). Direct reference dependencies are version-pinned; a reviewed transitive/platform lock and distribution provenance remain Phase 1B work.

@@ -323,3 +323,10 @@ class Contracts(unittest.TestCase):
             res.portable_path("a\n")
         self.field("project","identity")["value"]["description"] = "   "
         self.assert_invalid(self.complete)
+
+    def test_golden_readme_fixture(self):
+        fixture = FIXTURES / "incomplete" / "README.md"
+        original = "# Incomplete project\n\nThis fixture deliberately leaves every engineering fact unconfirmed.\n"
+        expected = fixture.read_text(encoding="utf-8")
+        self.assertEqual(res.merge_readme(original,self.incomplete), expected)
+        self.assertEqual(res.merge_readme(expected,self.incomplete), expected)
