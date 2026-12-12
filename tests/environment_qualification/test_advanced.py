@@ -79,7 +79,8 @@ with conn:
 """)
     def test_mongo(self):
         image=os.environ["AET_ADV_MONGO"];b={"connection-url":binding("MONGO_URL","mongodb://aet:{password}@127.0.0.1:{port}/admin")}
-        p=profile(image,["/bin/sh","/opt/aet/start.sh","{port}","{password}"],17017,{"kind":"exec","path":None,"argv":["/usr/bin/mongosh","--quiet","--host","127.0.0.1","--port","{port}","-u","aet","-p","{password}","--authenticationDatabase","admin","--eval","if (!db.adminCommand('ping').ok) quit(1)"]},b,memory=768,disk=512)
+        p=profile(image,["/bin/sh","/opt/aet/start.sh","{port}","{password}"],17017,{"kind":"exec","path":None,"argv":["/bin/sh","-c","test -f /tmp/mongo-initialized && exec mongosh --quiet --host 127.0.0.1 --port \"$1\" -u aet -p \"$2\" --authenticationDatabase admin --eval \"if (!db.adminCommand('ping').ok) quit(1)\"","probe","{port}","{password}"]},b,memory=768,disk=512,pids=128)
+        p["resources"]["cpu_millicores"]=500
         self.execute([p],[service("mongo",image,b)],"""import os,time,pymongo
 for i in range(30):
     try:

@@ -171,7 +171,8 @@ def authorized_broker(raw):
         route=Route(**value)
         validate_route(route)
         routes.append(route)
-    return Broker(routes,data["seconds"],session_id=data["session_id"],max_calls=data["max_calls"],max_bytes=data["max_bytes"])
+    authorization=Authorization(data["session_id"],tuple(routes),data["seconds"],data["max_calls"],data["max_bytes"])
+    return Broker(authorization.routes,authorization.seconds,session_id=authorization.session_id,max_calls=authorization.max_calls,max_bytes=authorization.max_bytes)
 
 def load_authorized_broker(path,root):
     from .sandbox_policy import external_path
