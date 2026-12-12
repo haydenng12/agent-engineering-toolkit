@@ -1,29 +1,97 @@
+import contextlib
+import io
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
-from bootstrap import detect
-from verify import verify
+from bootstrap import detect, install, install_skills
+from verify import verify, validate
 
 class FoundationTests(unittest.TestCase):
-    def test_detect_scripts(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            (root / "package.json").write_text(json.dumps({"scripts": {"lint": "example"}}))
-            self.assertEqual(detect(root)["checks"][0]["name"], "lint")
-
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+    def write(self, path, contents):
+        p = self.root / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(contents, encoding="utf-8")
+    def config(self, checks, setup=None):
+        self.write("engineering.json", json.dumps({"version": 1, "checks": checks, "setup": setup or []}))
+    def check(self, name="test", code="pass", **kw):
+        return {"name": name, "argv": ["@python", "-c", code], "quick": True, **kw}
+    def run_verify(self, **kw):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return verify(self.root, "full", **kw)
+    def test_nested_detection(self):
+        self.write("app/package.json", '{"scripts":{"lint":"example","test:integration":"example"},"devDependencies":{"typescript":"1"}}')
+        self.write("app/package-lock.json", "{}")
+        self.write("node_modules/ignored/package.json", '{"scripts":{"lint":"bad"}}')
+        conf = detect(self.root)
+        self.assertEqual([c["name"] for c in conf["checks"]], ["app:lint", "app:test:integration"])
+        self.assertEqual(conf["projects"][0]["language"], "typescript")
+        self.assertEqual(conf["setup"][0]["argv"], ["npm", "ci"])
+    def test_python_profile(self):
+        self.write("pyproject.toml", '[project]\nname="example"\n[tool.pytest.ini_options]\n')
+        conf = detect(self.root)
+        self.assertIn(".:pytest", [c["name"] for c in conf["checks"]])
+        self.assertIn("@python", conf["checks"][0]["argv"])
     def test_failure_propagates(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            (root / "engineering.json").write_text(json.dumps({"checks": [
-                {"name": "fail", "argv": [sys.executable, "-c", "raise SystemExit(2)"], "quick": True}
-            ]}))
-            self.assertEqual(verify(root, "quick"), 1)
-
+        self.config([self.check(code="raise SystemExit(2)")])
+        self.assertEqual(self.run_verify(), 1)
+    def test_success_and_report(self):
+        self.config([self.check()])
+        self.assertEqual(self.run_verify(report_dir=Path("reports")), 0)
+        report = json.loads(next((self.root / "reports").glob("*.json")).read_text())
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["checks"][0]["exit_code"], 0)
+        self.assertEqual(len(report["config_sha256"]), 64)
     def test_empty_fails(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            (root / "engineering.json").write_text('{"checks":[]}')
-            with self.assertRaises(ValueError):
-                verify(root, "full")
+        self.config([])
+        with self.assertRaises(ValueError):
+            self.run_verify()
+    def test_cwd_escape_fails(self):
+        self.config([self.check(cwd="..")])
+        with self.assertRaises(ValueError):
+            self.run_verify()
+    def test_duplicate_names_fail(self):
+        self.config([self.check(), self.check()])
+        with self.assertRaises(ValueError):
+            self.run_verify()
+    def test_quick_excludes_slow(self):
+        self.config([self.check(), {"name":"slow","argv":["@python","-c","raise SystemExit(1)"],"quick":False}])
+        self.assertEqual(verify(self.root, "quick"), 0)
+        self.assertEqual(self.run_verify(), 1)
+    def test_missing_executable_fails(self):
+        self.config([{"name":"missing","argv":["aet-no-such-tool-18932"]}])
+        self.assertEqual(self.run_verify(), 1)
+    def test_timeout_fails(self):
+        self.config([self.check(code="import time; time.sleep(5)", timeout=.1)])
+        self.assertEqual(self.run_verify(), 1)
+    def test_setup_failure_blocks_checks(self):
+        self.config([self.check(code="open('ran','w').close()")],
+                    [self.check("setup", "raise SystemExit(1)")])
+        self.assertEqual(self.run_verify(setup=True), 1)
+        self.assertFalse((self.root / "ran").exists())
+    def test_preserve_existing_files(self):
+        self.write("AGENTS.md", "my rules")
+        self.write("engineering.json", "existing")
+        config = {"checks":[self.check()]}
+        install(self.root, config, ci=True)
+        install(self.root, config, ci=True)
+        self.assertEqual((self.root / "AGENTS.md").read_text(), "my rules")
+        self.assertEqual((self.root / "engineering.json").read_text(), "existing")
+        self.assertTrue((self.root / ".engineering/verify.py").is_file())
+    def test_skills_install(self):
+        target = self.root / "skills"
+        install_skills(target)
+        self.assertEqual(len(list(target.glob("*/SKILL.md"))), 5)
+        install_skills(target)
+    @unittest.skipUnless(shutil.which("npm"), "npm is unavailable")
+    def test_real_npm_command(self):
+        self.write("package.json", json.dumps({"scripts": {"lint": "node --version"}}))
+        conf = detect(self.root)
+        self.write("engineering.json", json.dumps(conf))
+        self.assertEqual(self.run_verify(), 0)
