@@ -2,7 +2,7 @@
 
 No model calls, automatic workflow transitions or trust in Markdown check files.
 """
-import json
+import stat
 import shutil
 from pathlib import Path
 from contracts import res
@@ -69,6 +69,8 @@ def assemble(root,role,task_path,references,max_bytes):
         sp.safe_path(name)
         if name.casefold() in seen:raise res.ContractError("Duplicate explicit reference")
         seen.add(name.casefold())
+        if project.path_at(root,name).stat().st_nlink!=1:
+            raise res.ContractError("Hardlinked context reference")
         raw=project.read_bytes(root,name,MAX_FILE)
         if b"\0" in raw:raise res.ContractError("Binary context reference")
         try:raw.decode("utf-8")
@@ -119,21 +121,78 @@ def prepare(root,role,task_path,references,max_bytes,output,approved_digest):
         raise
     return {**lock,"workspace":str(output),"prepared":True}
 
-def validate(output,approved_digest):
+def capture(output,approved_digest):
     output=project.root_path(output)
     require_digest(approved_digest)
     lock=res.parse_yaml(project.read_bytes(output,"context-lock.json",MAX_FILE))
-    if not isinstance(lock,dict) or lock.get("context_sha256")!=approved_digest or digest({k:v for k,v in lock.items() if k!="context_sha256"})!=approved_digest:
+    keys={"version","role","stage","manifest_sha256","snapshot","policy","references","files","bytes","max_bytes","task_sha256","compiler_sha256","authorized","context_sha256"}
+    if not isinstance(lock,dict) or set(lock)!=keys or type(lock["version"]) is not int or lock["version"]!=1 or lock["authorized"] is not False or lock["context_sha256"]!=approved_digest or digest({k:v for k,v in lock.items() if k!="context_sha256"})!=approved_digest:
         raise res.ContractError("Context lock mismatch")
+    if lock["role"] not in ROLES or lock["stage"]!=ROLES[lock["role"]][0]:
+        raise res.ContractError("Unknown context stage")
+    for key in ("manifest_sha256","snapshot","policy","task_sha256","compiler_sha256"):require_digest(lock[key])
+    require_int(lock["max_bytes"],"context budget",1024,MAX_TOTAL)
+    require_int(lock["bytes"],"context bytes",1,lock["max_bytes"])
+    stage=lock["stage"]
+    if not isinstance(lock["files"],list) or not 4<=len(lock["files"])<=26 or not isinstance(lock["references"],list) or len(lock["references"])>MAX_REFERENCE+6:
+        raise res.ContractError("Invalid context file collection")
+    expected={"AGENTS.md","CONTEXT.md",stage+"/CONTEXT.md",stage+"/task.json"}
+    for entry in lock["references"]:
+        if not isinstance(entry,dict) or set(entry)!={"path","source","sha256"} or not isinstance(entry["path"],str) or not entry["path"].startswith("_shared/") or entry["path"] in expected:
+            raise res.ContractError("Invalid context reference")
+        res.portable_path(entry["path"]);require_digest(entry["sha256"])
+        expected.add(entry["path"])
+    content={}
+    total=0
     for entry in lock["files"]:
-        raw=project.read_bytes(output,entry["path"],MAX_TOTAL)
+        if not isinstance(entry,dict) or set(entry)!={"path","sha256","bytes"} or not isinstance(entry["path"],str) or entry["path"] not in expected or entry["path"] in content:
+            raise res.ContractError("Invalid context file")
+        name=entry["path"]
+        info=project.path_at(output,name).stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
+            raise res.ContractError("Nonregular context file")
+        raw=project.read_bytes(output,name,MAX_TOTAL)
         if "sha256:"+project.digest(raw)!=entry["sha256"] or len(raw)!=entry["bytes"]:
             raise res.ContractError("Context file changed")
-    return lock
+        total+=len(raw)
+        content[name]=raw
+    if set(content)!=expected or total!=lock["bytes"]:
+        raise res.ContractError("Incomplete context file inventory")
+    for entry in lock["references"]:
+        if "sha256:"+project.digest(content[entry["path"]])!=entry["sha256"]:
+            raise res.ContractError("Reference identity mismatch")
+    # Only the enumerated files may be delivered. No recursive source scan.
+    directories={".","_shared",stage,stage+"/output"}
+    for directory in directories:
+        actual=set()
+        for p in project.path_at(output,directory).iterdir():
+            actual.add(p.name)
+            if len(actual)>30:raise res.ContractError("Unexpected context files")
+        prefix="" if directory=="." else directory+"/"
+        allowed={p[len(prefix):] for p in expected|directories|{"context-lock.json"}
+                 if p.startswith(prefix) and p!=directory and "/" not in p[len(prefix):] and p!="."}
+        if actual!=allowed:raise res.ContractError("Unexpected context files")
+    task=res.parse_yaml(content[stage+"/task.json"])
+    if digest(task)!=lock["task_sha256"] or task["snapshot"]!=lock["snapshot"] or task["policy"]!=lock["policy"]:
+        raise res.ContractError("Task identity mismatch")
+    return lock,content,task
 
-def harness_context(output,approved_digest):
-    lock=validate(output,approved_digest)
-    task=res.parse_yaml(project.read_bytes(project.root_path(output),lock["stage"]+"/task.json",MAX_FILE))
+def validate(output,approved_digest):
+    return capture(output,approved_digest)[0]
+
+def to_context(lock,task):
     return Context(task["task"],tuple(tuple(c) for c in task["criteria"]),
                    tuple((f["path"],f["sha256"]) for f in lock["files"]),
                    tuple(task["evidence"]),tuple(task["prior_findings"]))
+
+def harness_context(output,approved_digest):
+    lock,_,task=capture(output,approved_digest)
+    return to_context(lock,task)
+
+def resolve_request(output,request):
+    from .harness_contract import validate_request
+    validate_request(request)
+    lock,content,task=capture(output,request.context_sha256)
+    if (request.role.value!=lock["role"] or request.snapshot!=lock["snapshot"] or request.policy!=lock["policy"] or request.context!=to_context(lock,task)):
+        raise res.ContractError("Context package does not match harness request")
+    return [{"path":entry["path"],"sha256":entry["sha256"],"text":content[entry["path"]].decode("utf-8")} for entry in lock["files"]]

@@ -67,8 +67,10 @@ def load(root):
 
 def entries(bundle):
     res.validate(bundle)
-    return {MARKER:project.json_bytes(IDENTITY),AGENTS:ROUTER,CATALOG:CATALOG_TEXT,
-            **{DOMAINS[d]:render(d,bundle[d]) for d in res.DOMAINS}}
+    documents={DOMAINS[d]:render(d,bundle[d]) for d in res.DOMAINS}
+    for d in res.DOMAINS:
+        if split(documents[DOMAINS[d]])[1]!=bundle[d]:raise res.ContractError("Reference roundtrip failed")
+    return {MARKER:project.json_bytes(IDENTITY),AGENTS:ROUTER,CATALOG:CATALOG_TEXT,**documents}
 
 def replace(raw,value):
     prefix,_,suffix=split(raw)
