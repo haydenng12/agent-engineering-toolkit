@@ -150,6 +150,12 @@ for name in ("/workspace/README.md","/workspace/app/tests/test.py","/workspace/A
         self.assertFalse(proposal["authorized"])
         self.assertEqual((self.root/"app/src/main.py").read_text(),"VALUE=42\n")
         self.assertFalse((self.root/"app/src/new.py").exists())
+        from aet.sandbox_apply import stage
+        preview=stage(self.root,self.state,self.grant,record["name"])
+        self.assertFalse(preview["applied"])
+        result=stage(self.root,self.state,self.grant,record["name"],approved_digest=preview["proposal_sha256"],apply=True)
+        self.assertEqual((Path(result["candidate"])/"app/src/main.py").read_text(),"VALUE=43\n")
+        self.assertEqual((self.root/"app/src/main.py").read_text(),"VALUE=42\n")
     def test_aggregate_admission(self):
         state=sb.init_state(self.root,self.state)
         (state/"limits.json").write_text(json.dumps({**sb.DEFAULT_LIMITS,"max_runs":1}))

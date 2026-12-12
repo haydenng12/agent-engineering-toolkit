@@ -58,11 +58,13 @@ def main(argv=None):
     exploration.add_argument("--result",type=Path)
     exploration.add_argument("--apply",action="store_true")
     sandbox=sub.add_parser("sandbox",help="Offline, operator-approved Linux Docker sandbox")
-    sandbox.add_argument("operation",choices=["doctor","run","recover"])
+    sandbox.add_argument("operation",choices=["doctor","run","recover","stage"])
     sandbox.add_argument("--state",type=Path,required=True)
     sandbox.add_argument("--grant",type=Path)
     sandbox.add_argument("--role",choices=["implementer","reviewer","explorer"],default="explorer")
     sandbox.add_argument("--apply",action="store_true")
+    sandbox.add_argument("--run-id")
+    sandbox.add_argument("--approve-digest")
     sandbox.add_argument("--commit",help="Full approved immutable Git commit ID")
     sandbox.add_argument("--export",action="store_true",help="Save bounded untrusted change proposal (offline implementer only)")
     sandbox.add_argument("--command-json",help="Explicit operator-approved argv as JSON")
@@ -155,7 +157,10 @@ def main(argv=None):
                     raise res.ContractError("Sandbox requires external --grant")
                 grant=sandbox_policy.load(args.grant,root)
                 role=Role(args.role)
-                if args.operation=="doctor":
+                if args.operation=="stage":
+                    from .sandbox_apply import stage
+                    result=stage(root,args.state,grant,args.run_id,approved_digest=args.approve_digest,apply=args.apply)
+                elif args.operation=="doctor":
                     effective=sandbox_policy.effective(grant,project.load(root),role)
                     state=sandbox.init_state(root,args.state)
                     result={"backend":sandbox.Docker(state).info(effective),"authorized":False,

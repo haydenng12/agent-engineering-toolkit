@@ -405,7 +405,7 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
     name="aet-"+uuid.uuid4().hex
     run=state/name
     record={"version":1,"name":name,"state":"preparing","role":role.value,
-            "outcome":"blocked","cleanup_confirmed":False,"exit_code":None,
+            "outcome":"blocked","cleanup_confirmed":False,"exit_code":None,"project_root":str(root),
             "output_bytes":0,"authorized":False}
     journal=run/"run.json"
     snapshot=run/"source"
