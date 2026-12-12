@@ -20,6 +20,7 @@ import uuid
 from filelock import FileLock, Timeout
 from contracts import res
 from . import project, sandbox_policy as policy
+from .transactions import fsync_dir
 from .harness import Role
 from .harness_contract import require_text
 
@@ -197,6 +198,7 @@ def remove_snapshot(path):
 
 def save(path,record):
     project.atomic_write(path,project.json_bytes(record),path.read_bytes() if path.exists() else None)
+    fsync_dir(path.parent)
 
 class Duplex:
     """Bounded byte transport for a trusted protocol bridge.
@@ -297,7 +299,6 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
             "outcome":"blocked","cleanup_confirmed":False,"exit_code":None,
             "output_bytes":0,"authorized":False}
     journal=run/"run.json"
-    save(journal,record)
     snapshot=run/"source"
     proc=None
     backend=None
@@ -309,6 +310,8 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
             raise subprocess.TimeoutExpired("sandbox deadline",grant.seconds)
         return left
     with FileLock(str(run/"active.lock"),timeout=0):
+        save(journal,record)
+        fsync_dir(state)
         try:
             record["snapshot"]=policy.snapshot(root,grant,snapshot)["sha256"]
             record["grant_sha256"]="sha256:"+project.digest(project.json_bytes(asdict(grant)))
@@ -346,12 +349,15 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
         except (OSError,ValueError,KeyError,TypeError) as exc:
             record["outcome"]="error"
             record["error_type"]=type(exc).__name__
+            if isinstance(exc,res.ContractError):
+                record["reason"]=str(exc)
         except KeyboardInterrupt:
             record["outcome"]="cancelled"
         finally:
             # Daemon-owned cleanup terminates every process in the workload,
             # not merely the attached Docker CLI.
             record["state"]="cleaning"
+            record["create_uncertain"]=create_uncertain
             # Journal write errors must not prevent cleanup.
             try:
                 save(journal,record)
