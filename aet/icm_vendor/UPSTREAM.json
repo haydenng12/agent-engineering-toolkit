@@ -8,6 +8,20 @@
     "references/core.md": "36a3c9a146acc794a6eb16c0757a966fe84e7e26",
     "references/forms.md": "aea873106d237e3bc3a722de0fed4490f216bb3b",
     "references/system-map.md": "32d08aa28bc936be1ca490eccc416855a3a1333a",
-    "references/bundle-from-sources.md": "13e24df7e55c380f45a9adcf511df966522853c9"
+    "references/bundle-from-sources.md": "13e24df7e55c380f45a9adcf511df966522853c9",
+    "assets/templates/entry.md": "df87ca774d54944f3e178a5fdc3e1b0728c9bc57",
+    "assets/templates/CONTEXT.md": "320a4847b14e55eb98e8f98d056a155132a8a587",
+    "assets/templates/stage-CONTEXT.md": "bfab483151592644894dd4544ad675ea30312361",
+    "assets/templates/questionnaire.md": "985a9cd62e7d2fdb9f8d6f5ac2c072ca657db76c",
+    "assets/templates/context-map-node.md": "61d15b68301ed28bf6e14d69ad5af6d81320fbc4",
+    "assets/templates/context-map-schema.md": "914b951e2b904626938dd9e977191d2d23628b53",
+    "assets/templates/object.md": "997ab5b45f869080f28586cc5e2481745bf416d2",
+    "assets/templates/process.md": "c17f61e15dfd88ee2f9f43162a52db61475342e6",
+    "assets/templates/concept.md": "0acdc69a98328877b301ddefad6299c4aee1f178",
+    "assets/templates/source.md": "e9dad0e99bf338a7b50a532ca715f7f9b4bf3e64",
+    "assets/templates/plan.md": "27e28452f7860f53adb1c4007d561718e057abc6",
+    "assets/templates/claim.md": "ebfbfd000546b5f992eb022055833e93bc684c82",
+    "assets/templates/bundle-schema.md": "74aae6436c7f7e8b70c21ccaff466a5138dcece5",
+    "assets/templates/keep-out.txt": "03ba0ecf79a1ca96dbe19064031a23dc32972707"
   }
 }
