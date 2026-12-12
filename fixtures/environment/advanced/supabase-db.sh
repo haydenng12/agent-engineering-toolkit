@@ -18,6 +18,11 @@ CREATE ROLE supabase_auth_admin LOGIN CREATEROLE PASSWORD '$secret';
 CREATE SCHEMA auth AUTHORIZATION supabase_auth_admin;
 GRANT USAGE ON SCHEMA auth TO anon,authenticated,service_role;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS \$\$ SELECT (nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid \$\$;
+CREATE TABLE public.notes(id uuid DEFAULT gen_random_uuid() PRIMARY KEY, owner uuid NOT NULL, body text NOT NULL);
+ALTER TABLE public.notes ENABLE ROW LEVEL SECURITY;
+GRANT SELECT,INSERT ON public.notes TO anon,authenticated;
+CREATE POLICY own_notes_read ON public.notes FOR SELECT TO authenticated USING (owner=auth.uid());
+CREATE POLICY own_notes_write ON public.notes FOR INSERT TO authenticated WITH CHECK (owner=auth.uid());
 SQL
 pg_ctl -D /tmp/pg -m fast -w stop
 exec postgres -D /tmp/pg -h 127.0.0.1 -p "$port" -k /tmp -c shared_buffers=16MB -c max_connections=20

@@ -9,7 +9,7 @@ from aet import environment as e,project,sandbox,sandbox_policy as sp
 from contracts import res
 
 ROOT=Path(__file__).resolve().parents[2]
-IMAGE=os.environ["AET_ADV_BROWSER"]
+IMAGE=os.environ["AET_ADV_TOOLCHAIN"]
 def profile(image,argv,port,probe,bindings,memory=512,disk=256,pids=64):
     return {"image":image,"argv":argv,"port":port,"probe":probe,"bindings":bindings,
             "resources":{"memory_mib":memory,"cpu_millicores":200,"pids":pids,"disk_mib":disk}}
@@ -79,11 +79,16 @@ client.fixture.items.insert_one({'n':42});assert client.fixture.items.find_one()
 client.close()
 """)
     def test_object_storage(self):
-        image=os.environ["AET_ADV_MINIO"];b={"url":binding("S3_URL","http://127.0.0.1:{port}"),"password":binding("S3_SECRET","{password}")}
-        p=profile(image,["/bin/sh","/opt/aet/start.sh","{port}","{password}"],19000,{"kind":"http","path":"/minio/health/live"},b,memory=512,disk=256)
+        image=os.environ["AET_ADV_OBJECTS"];b={"url":binding("S3_URL","http://127.0.0.1:{port}"),"password":binding("S3_SECRET","{password}")}
+        p=profile(image,["/bin/sh","/opt/aet/start.sh","{port}","{password}"],19000,{"kind":"tcp","path":None},b,memory=512,disk=256)
         self.execute([p],[service("objects",image,b)],"""import os,boto3
 s=boto3.client('s3',endpoint_url=os.environ['S3_URL'],aws_access_key_id='aetuser',aws_secret_access_key=os.environ['S3_SECRET'],region_name='us-east-1')
-s.create_bucket(Bucket='fixture');s.put_object(Bucket='fixture',Key='test',Body=b'42');assert s.get_object(Bucket='fixture',Key='test')['Body'].read()==b'42'
+import time
+for _ in range(30):
+    try:s.create_bucket(Bucket='fixture');break
+    except Exception:time.sleep(1)
+else:raise AssertionError('S3 startup failed')
+s.put_object(Bucket='fixture',Key='test',Body=b'42');assert s.get_object(Bucket='fixture',Key='test')['Body'].read()==b'42'
 """)
     def test_browser(self):
         self.execute([],[], """import os
@@ -116,4 +121,12 @@ u=req('/auth/v1/signup',{'email':'fixture@example.invalid','password':'test-pass
 assert u.get('access_token'),u
 assert req('/auth/v1/user',token=u['access_token'])['email']=='fixture@example.invalid'
 assert 'swagger' in req('/rest/v1/')
+assert req('/rest/v1/notes')==[]
+# PostgREST defaults to a minimal response for inserts.
+body={'owner':u['user']['id'],'body':'private'}
+r=urllib.request.Request(url+'/rest/v1/notes',data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+u['access_token'],'apikey':key,'Content-Type':'application/json','Prefer':'return=representation'})
+with urllib.request.urlopen(r,timeout=10) as response:assert json.load(response)[0]['body']=='private'
+assert req('/rest/v1/notes',token=u['access_token'])[0]['body']=='private'
+v=req('/auth/v1/signup',{'email':'other@example.invalid','password':'test-password-123'})
+assert req('/rest/v1/notes',token=v['access_token'])==[]
 """,stack=True)
