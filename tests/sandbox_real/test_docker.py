@@ -112,7 +112,7 @@ for name in ("/workspace/README.md","/workspace/app/tests/test.py","/workspace/A
         g=dataclasses.replace(self.grant,seconds=5)
         record=self.run_code("import subprocess,time;subprocess.Popen(['sleep','90']);time.sleep(90)",grant=g)
         self.assertEqual(record["outcome"],"timed_out")
-        self.assertEqual(self.run_code("import os; os.write(1,b'x'*2000000)")["outcome"],"output_limit")
+        self.assertEqual(self.run_code("import os\nremaining=2000000\nwhile remaining:\n    n=os.write(1,b'x'*min(remaining,65536))\n    assert n>0\n    remaining-=n")["outcome"],"output_limit")
     def test_cancellation_and_duplex(self):
         cancel=threading.Event()
         channel=sb.Duplex()
