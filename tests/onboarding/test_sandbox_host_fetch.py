@@ -103,3 +103,50 @@ class HostAndFetchTests(ProjectFixture,unittest.TestCase):
         with patch("aet.sandbox_fetch.shutil.which",return_value="/usr/bin/curl"),patch("aet.sandbox_fetch.subprocess.run",return_value=subprocess.CompletedProcess([],1,b"",b"")):
             with self.assertRaises(res.ContractError):
                 fetch.fetch(url,"8.8.8.8",digest,100,5)
+
+    def test_validate_complete_record_before_admission_or_removal(self):
+        directory = self.parent / "ledger"
+        directory.mkdir()
+        name, other = ("aet-" + c*32 for c in "ab")
+        entry = directory / (name + ".json")
+        record = {"name": name, "state": str(self.root), "reservation": {"runs": 1}}
+        def reserve():
+            host.reserve(self.root, other, {"runs": 1}, {"runs": 3}, directory=directory)
+        bad = [json.dumps({**record, **change}) for change in (
+            {"state": None}, {"state": ""}, {"extra": 0}, {"reservation": {}},
+            {"reservation": {"runs": False}}, {"reservation": {"runs": 1.5}})]
+        bad.extend(['{"state":"old",' + json.dumps(record)[1:],
+                    json.dumps(record).replace('"runs": 1', '"runs": 2, "runs": 1'),
+                    '[' * 2000 + ']' * 2000, '0' * 65537])
+        for index, raw in enumerate(bad):
+            entry.write_text(raw)
+            with self.subTest(index=index, op="release"), self.assertRaises(res.ContractError):
+                host.release(self.root, name, directory=directory)
+            with self.subTest(index=index, op="reserve"), self.assertRaises(res.ContractError):
+                reserve()
+            self.assertTrue(entry.is_file())
+            self.assertFalse((directory / (other + ".json")).exists())
+        entry.unlink()
+        for filename in ("aet-.json", "aet-invalid.json", name + ".jsn", "misnamed.json"):
+            path = directory / filename
+            path.write_text(json.dumps(record))
+            with self.subTest(filename=filename), self.assertRaises(res.ContractError):
+                reserve()
+            path.unlink()
+        target = self.parent / "target"
+        target.write_text(json.dumps(record))
+        entry.hardlink_to(target)
+        with self.assertRaises(res.ContractError):
+            host.release(self.root, name, directory=directory)
+        with self.assertRaises(res.ContractError):
+            reserve()
+        entry.unlink()
+        if host.os.name == "posix":
+            entry.symlink_to(target)
+            for _ in range(2):
+                with self.assertRaises(res.ContractError):
+                    host.release(self.root, name, directory=directory)
+                with self.assertRaises(res.ContractError):
+                    reserve()
+                target.unlink(missing_ok=True)
+            self.assertTrue(entry.is_symlink())
