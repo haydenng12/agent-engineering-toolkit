@@ -263,9 +263,8 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(res.ContractError):
             e.load(self.directory)
 
-    def test_controller_identity_and_git_timeout(self):
+    def test_controller_identity(self):
         from unittest.mock import Mock, patch
-        from aet import sandbox_git
         dist = Mock(version="fixture", files=[Path("aet/verification.py"), Path("aet/worker.py")])
         worker = self.directory / "worker.py"
         worker.write_bytes(b"original")
@@ -280,8 +279,3 @@ class EvidenceTests(unittest.TestCase):
         with patch.object(v.metadata, "distribution", side_effect=v.metadata.PackageNotFoundError):
             with self.assertRaises(res.ContractError):
                 v.controller()
-        (self.directory / ".git").mkdir()
-        with patch.object(sandbox_git.shutil, "which", return_value="git"), patch.object(
-                subprocess, "run", side_effect=subprocess.TimeoutExpired("sensitive", 10)):
-            with self.assertRaisesRegex(res.ContractError, "^Git object read timed out$"):
-                sandbox_git.git_read(self.directory, ["rev-parse", "HEAD"], 80)

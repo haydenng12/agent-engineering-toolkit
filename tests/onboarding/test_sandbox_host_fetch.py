@@ -1,13 +1,68 @@
 import hashlib
+import json
 import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from aet import sandbox_fetch as fetch,sandbox_host as host,sandbox as sb
 from contracts import res
-from test_sandbox import ProjectFixture
+from test_sandbox import ProjectFixture, parse
 
 class HostAndFetchTests(ProjectFixture,unittest.TestCase):
+    def test_reject_invalid_and_corrupt_reservations(self):
+        d = self.parent / "ledger"
+        d.mkdir()
+        name = "aet-" + "a"*32
+        def reserve(run=name, values=None):
+            host.reserve(self.root, run, {"runs":1} if values is None else values, {"runs":2}, directory=d)
+        for run, values in (("../escape", {}), (name, {}), (name, {"runs":-1}), (name, {"runs":True})):
+            with self.assertRaises(res.ContractError):
+                reserve(run, values)
+        with self.assertRaises(res.ContractError):
+            host.release(self.root, "../escape", directory=d)
+        host.release(self.root, name, directory=d)
+        reserve()
+        with self.assertRaisesRegex(res.ContractError, "Duplicate"):
+            reserve()
+        entry = d / (name + ".json")
+        record = json.loads(entry.read_text())
+        for invalid in (None, [], {}, {**record, "reservation": {}}, {**record, "reservation": {"runs":0}}):
+            entry.write_text(json.dumps(invalid))
+            with self.assertRaises(res.ContractError):
+                reserve()
+        entry.unlink()
+        entry.mkdir()
+        with self.assertRaises(res.ContractError):
+            reserve()
+
+    def test_git_unavailable_unsafe_and_timed_out(self):
+        from aet import sandbox_git as git
+        def read():
+            return git.git_read(self.root, ["rev-parse", "HEAD"], 80)
+        with patch.object(git.shutil, "which", return_value=None), self.assertRaises(res.ContractError):
+            read()
+        with patch.object(git.shutil, "which", return_value="git"):
+            with self.assertRaises(res.ContractError):
+                read()
+            info = self.root / ".git" / "objects" / "info"
+            info.mkdir(parents=True)
+            with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("sensitive", 10)):
+                with self.assertRaisesRegex(res.ContractError, "^Git object read timed out$"):
+                    read()
+            (info / "alternates").touch()
+            with self.assertRaisesRegex(res.ContractError, "alternate"):
+                read()
+
+    def test_git_materialization_rejects_inconsistent_objects(self):
+        from aet import sandbox_git as git
+        blob = b"100644 blob " + b"a"*40 + b"\tREADME.md\0"
+        cases = ([b"tree"], [b"commit", b""], [b"commit", blob.replace(b"100644", b"120000")],
+                 [b"commit", blob, b"999999999"], [b"commit", blob, b"2", b"x"])
+        for index, responses in enumerate(cases):
+            with self.subTest(index=index), patch.object(git, "git_read", side_effect=responses):
+                with self.assertRaises(res.ContractError):
+                    git.materialize(self.root, parse(), self.parent / str(index), "a"*40)
+
     def test_shared_reservations(self):
         d=self.parent/"ledger";d.mkdir()
         maximum=dict(sb.DEFAULT_LIMITS,max_runs=1)
