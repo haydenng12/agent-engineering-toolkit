@@ -30,6 +30,12 @@ class HostAndFetchTests(ProjectFixture,unittest.TestCase):
             entry.write_text(json.dumps(invalid))
             with self.assertRaises(res.ContractError):
                 reserve()
+        for corrupt in ('{', 'not-json', '{"state":', '["unterminated]'):
+            entry.write_text(corrupt)
+            with self.subTest(corrupt=corrupt), self.assertRaisesRegex(res.ContractError, "Invalid shared reservation JSON"):
+                reserve()
+            with self.subTest(release=corrupt), self.assertRaisesRegex(res.ContractError, "Invalid shared reservation JSON"):
+                host.release(self.root, name, directory=d)
         entry.unlink()
         entry.mkdir()
         with self.assertRaises(res.ContractError):
