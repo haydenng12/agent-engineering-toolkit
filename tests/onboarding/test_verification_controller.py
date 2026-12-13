@@ -146,10 +146,33 @@ class ControllerTests(unittest.TestCase):
         export=self.parent/"export"
         export.mkdir()
         check=["--evidence",run["evidence"],*options,"--export-dir",export]
-        summary=self.invoke("check",*check,"--stage-dir",self.parent/"handoff","--consume-in",self.parent/"ledger")
+        handoff, ledger = self.parent / "handoff", self.parent / "ledger"
+        combined = [*check, "--stage-dir", handoff, "--consume-in", ledger]
+        self.invoke("check", *check, "--stage-dir", self.root, expected=2)
+        self.invoke("check", *check, "--stage-dir", handoff, "--consume-in", self.root, expected=2)
+        self.assertEqual(list(export.iterdir()), [])
+        self.assertFalse(list(handoff.glob("02_verify-*")))
+        publish = e.publish
+        def fail_redemption(directory, *args, **kwargs):
+            if directory == ledger:
+                raise OSError("disk full")
+            return publish(directory, *args, **kwargs)
+        with patch.object(e, "publish", side_effect=fail_redemption):
+            self.invoke("check", *combined, expected=2)
+        self.assertEqual(len(list(export.iterdir())), 1)
+        self.assertEqual(len(list(handoff.glob("02_verify-*"))), 1)
+        self.assertEqual(list(ledger.iterdir()), [])
+        summary = self.invoke("check", *combined)
         self.assertTrue(summary["consumed"])
         self.assertTrue((Path(summary["stage_directory"])/"check.md").is_file())
         self.invoke("check",*check,"--consume-in",self.parent/"ledger",expected=2)
+        stage = Path(summary["stage_directory"])
+        for filename in ("check.md", "evidence.json"):
+            content = (stage / filename).read_bytes()
+            (stage / filename).write_bytes(b"changed")
+            self.invoke("check", *check, "--stage-dir", handoff, expected=2)
+            self.assertEqual((stage / filename).read_bytes(), b"changed")
+            (stage / filename).write_bytes(content)
         Path(summary["export"]).write_text("{}")
         self.invoke("check",*check,expected=2)
         interrupted = uuid.uuid4().hex

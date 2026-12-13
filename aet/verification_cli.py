@@ -36,6 +36,33 @@ def trusted_file(root, path, private=False):
     return path
 
 
+def stage_matches(target, package, summary):
+    if not os.path.lexists(target):
+        return False
+    if (target.is_symlink() or not target.is_dir()
+            or {p.name for p in target.iterdir()} != {"check.md", "evidence.json"}
+            or project.read_bytes(target, "check.md", 4096) != summary
+            or project.read_bytes(target, "evidence.json", evidence.LIMIT) != project.json_bytes(package)):
+        raise evidence.VerificationError("Conflicting verifier stage")
+    return True
+
+
+def publish_stage(target, package, summary):
+    # A concurrent writer can win the rename. Only reuse an identical pair.
+    with TemporaryDirectory(dir=target.parent) as temp:
+        prepared = Path(temp) / "stage"
+        prepared.mkdir(mode=0o700)
+        evidence.publish(prepared, package)
+        project.atomic_write(prepared / "check.md", summary)
+        fsync_dir(prepared)
+        try:
+            prepared.rename(target)
+        except OSError:
+            if not stage_matches(target, package, summary):
+                raise
+        fsync_dir(target.parent)
+
+
 def arguments(sub):
     commands = sub.add_parser("verification", help="Protected verification and signed evidence").add_subparsers(
         dest="operation", required=True)
@@ -86,37 +113,43 @@ def dispatch(root, args):
         result = check(package)
         identity = digest(package)
         result.update(evidence_sha256=identity, project=rules["project"], verifier_stage=rules["stage"])
+        # Preflight every requested destination before publishing any artifact.
+        if args.stage_dir and rules["stage"] is None:
+            raise evidence.VerificationError("Verified ICM summary requires a context-bound verifier stage")
         if args.export_dir:
             directory = sandbox_policy.external_path(args.export_dir, root)
+            if not directory.is_dir():
+                raise evidence.VerificationError("Expected an existing export directory")
             filename = "sha256-" + identity[7:] + ".json"
+        if args.stage_dir:
+            store = private_state(args.stage_dir)
+            target = store / (rules["stage"] + "-" + identity[7:])
+            summary = (f"# Verified {rules['stage']} result\n\n"
+                       f"Project {rules['project']}\n\nVerdict {result['verdict']}\n\n"
+                       f"Observed checks {result['checks_observed']}\n\n"
+                       f"Approved plan {expected}\n\nEvidence {identity}\n").encode()
+            staged = stage_matches(target, package, summary)
+        if args.consume_in:
+            ledger = private_state(args.consume_in)
+            if result["accepted"] and os.path.lexists(ledger / (nonce + ".json")):
+                raise FileExistsError
+        if args.export_dir:
             try:
                 evidence.publish(directory, package, filename)
             except FileExistsError:
                 if digest(evidence.load(directory / filename)) != identity:
                     raise evidence.VerificationError("Conflicting evidence in export store")
+                fsync_dir(directory)
             result["export"] = str(directory / filename)
         if args.stage_dir:
-            if rules["stage"] is None:
-                raise evidence.VerificationError("Verified ICM summary requires a context-bound verifier stage")
-            store = private_state(args.stage_dir)
-            target = store / (rules["stage"] + "-" + identity[7:])
-            # Publish the pair together. Consumers must still check the envelope
-            # with their own approved plan, challenge, clock and signer trust.
-            with TemporaryDirectory(dir=store) as temp:
-                prepared = Path(temp) / "stage"
-                prepared.mkdir(mode=0o700)
-                evidence.publish(prepared, package)
-                summary = (f"# Verified {rules['stage']} result\n\n"
-                           f"Project {rules['project']}\n\nVerdict {result['verdict']}\n\n"
-                           f"Observed checks {result['checks_observed']}\n\n"
-                           f"Approved plan {expected}\n\nEvidence {identity}\n")
-                project.atomic_write(prepared / "check.md", summary.encode())
-                fsync_dir(prepared)
-                prepared.rename(target)
+            if not staged:
+                publish_stage(target, package, summary)
+            else:
                 fsync_dir(store)
             result["stage_directory"] = str(target)
         if args.consume_in and result["accepted"]:
-            ledger = private_state(args.consume_in)
+            # The clock or signer trust may have changed during publication.
+            check(package)
             evidence.publish(ledger, {"challenge": nonce, "evidence": identity}, nonce + ".json")
             result["consumed"] = True
         return result
