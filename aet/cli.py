@@ -1,4 +1,4 @@
-"""Installable Phase 1B CLI. All verification commands are plans only."""
+"""AET engineering control plane."""
 import argparse
 import json
 from pathlib import Path
@@ -157,6 +157,8 @@ def main(argv=None):
     mode.add_argument("--full",action="store_const",const="full",dest="mode")
     verify.set_defaults(mode="full")
     verify.add_argument("--plan",action="store_true",required=True)
+    from . import verification_cli
+    verification_cli.arguments(sub)
     args=parser.parse_args(argv)
     try:
         root=args.project
@@ -319,12 +321,26 @@ def main(argv=None):
             result=project.acknowledge_drift(root,args.acknowledge,apply=args.apply,locations=args.location) if args.acknowledge else project.drift(root)
         elif args.action=="set-field":
             result=project.set_field(root,args.domain,args.field,json.loads(args.value_json),args.status,args.source,args.reason,apply=args.apply)
+        elif args.action=="verification":
+            result=verification_cli.dispatch(root,args)
+            print(json.dumps(result,indent=2,ensure_ascii=True))
+            return {"failed":1,"blocked":2}.get(result.get("verdict"),0)
         else:
             result=verify_plan(root,args.mode)
         print(json.dumps(result,indent=2,ensure_ascii=True))
         return int(result.get("ready_for_planning") is False or result.get("clean") is False)
     except (OSError,ValueError,UnicodeError) as exc:
-        print(f"aet: {exc}",file=sys.stderr)
+        if args.action == "verification":
+            from .verification_evidence import VerificationError
+            if isinstance(exc, FileExistsError):
+                message = "Challenge or publication already exists"
+            elif isinstance(exc, VerificationError):
+                message = str(exc)
+            else:
+                message = f"{args.operation} blocked while validating inputs, infrastructure or storage ({type(exc).__name__})"
+            print("aet: " + message, file=sys.stderr)
+        else:
+            print(f"aet: {exc}",file=sys.stderr)
         return 2
 
 

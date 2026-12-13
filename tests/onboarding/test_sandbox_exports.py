@@ -34,8 +34,14 @@ class ExportTests(ProjectFixture,unittest.TestCase):
             with self.assertRaises(res.ContractError):
                 ex.proposal(raw,dest,g,snapshot["sha256"])
 
-    @unittest.skipUnless(sys.platform=="linux","Git snapshot Linux backend")
     def test_immutable_git_object(self):
+        # Exercise object staging against the test host's explicitly selected Git.
+        from unittest.mock import patch
+        exe = shutil.which("git")
+        self.assertIsNotNone(exe)
+        selection = patch.object(git.shutil, "which", return_value=exe)
+        selection.start()
+        self.addCleanup(selection.stop)
         def run(*args):
             return subprocess.check_output(["git","-C",str(self.root),*args],stderr=subprocess.DEVNULL).decode().strip()
         run("init")

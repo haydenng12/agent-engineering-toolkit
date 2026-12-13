@@ -1,0 +1,5 @@
+# ADR 0002. SSHSIG for offline verification evidence
+
+Use the installed OpenSSH implementation of SSHSIG with a fixed application namespace, canonical application payload, independently managed allowed-signers file and a dedicated signing principal. This supports offline verification and real Ed25519 key rotation tests without a new Python crypto dependency. Signing and verification operate on the complete canonical statement. The statement binds its plan and check definitions by cryptographic digest.
+
+A transparency log or a hosted identity service would introduce infrastructure outside the offline operating model. The controller owns observation provenance, completion checks and evidence consistency. The relying party owns trusted keys, exact expected plan, challenge and freshness decisions. A corrupted controller can still issue false observations. The signature authenticates its statement. Operational setup and limitations are specified in [Phase 1E](../specifications/phase-1e.md). The signature format and authorizing file are documented in the [OpenSSH manual](https://man.openbsd.org/ssh-keygen).

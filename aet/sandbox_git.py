@@ -20,9 +20,12 @@ def git_read(root,args,limit):
     env={"PATH":"/usr/bin:/usr/local/bin:/bin","HOME":"/nonexistent","GIT_CONFIG_NOSYSTEM":"1",
          "GIT_CONFIG_GLOBAL":"/dev/null","GIT_NO_REPLACE_OBJECTS":"1","GIT_NO_LAZY_FETCH":"1",
          "GIT_TERMINAL_PROMPT":"0","GIT_ALLOW_PROTOCOL":"","LC_ALL":"C"}
-    p=subprocess.run([exe,"--no-optional-locks","--literal-pathspecs","--git-dir",str(directory),*args],
-                     cwd=root,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
-                     stderr=subprocess.DEVNULL,timeout=10,check=False)
+    try:
+        p=subprocess.run([exe,"--no-optional-locks","--literal-pathspecs","--git-dir",str(directory),*args],
+                         cwd=root,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL,timeout=10,check=False)
+    except subprocess.TimeoutExpired:
+        raise res.ContractError("Git object read timed out") from None
     if p.returncode or len(p.stdout)>limit:
         raise res.ContractError("Git object unavailable or exceeds approved bound")
     return p.stdout

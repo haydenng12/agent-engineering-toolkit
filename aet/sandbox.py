@@ -5,6 +5,7 @@ is started until the exact container configuration has been inspected.
 """
 from dataclasses import asdict
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -132,7 +133,18 @@ class Docker:
         if image.get("Id")!=grant.image or image.get("Os")!="linux" or image["Config"].get("Volumes"):
             raise res.ContractError("Image mismatch or implicit writable volumes")
         # Trusted image supply chain remains separate; no inherited image healthcheck.
-        return {"runtime":grant.runtime,"image":grant.image,"server":info.get("ServerVersion"),"cgroup":"2"}
+        observed = {"runtime":grant.runtime,"image":grant.image,"server":info.get("ServerVersion"),"cgroup":"2"}
+        if grant.runtime == "runsc":
+            runtime = info["Runtimes"]["runsc"]
+            path = runtime.get("path") if isinstance(runtime, dict) else None
+            if not isinstance(path, str) or not Path(path).is_absolute() or not Path(path).is_file():
+                raise res.ContractError("Docker must identify the local runsc executable")
+            identity = hashlib.sha256()
+            with Path(path).open("rb") as binary:
+                for chunk in iter(lambda: binary.read(1024 * 1024), b""):
+                    identity.update(chunk)
+            observed["runtime_sha256"] = "sha256:" + identity.hexdigest()
+        return observed
     def probe(self,name,argv,timeout):
         # Fixed operator probe inside the existing nonroot sandbox; discard raw output.
         return subprocess.run(self.base+["exec","--user",f"{UID}:{UID}",name,*command(argv)],
@@ -220,7 +232,7 @@ def remove_snapshot(path):
     if path.exists():
         path.chmod(0o700)
         for p in path.rglob("*"):
-            if p.is_dir():
+            if not p.is_symlink() and (p.is_dir() or (os.name == "nt" and p.is_file())):
                 p.chmod(0o700)
         shutil.rmtree(path)
 
@@ -349,7 +361,7 @@ class Duplex:
         except queue.Empty:
             return None
 
-def drain(proc,deadline,limit,cancelled,channel=None,capture=None,diagnostic=None):
+def drain(proc,deadline,limit,cancelled,channel=None,capture=None,diagnostic=None,stream_sink=None):
     """Separate stdout and stderr; cap aggregate output and protocol input."""
     count=sent=0
     pending=b""
@@ -396,6 +408,8 @@ def drain(proc,deadline,limit,cancelled,channel=None,capture=None,diagnostic=Non
                 count+=len(data)
                 if count>limit:
                     return "output_limit",count
+                if stream_sink is not None:
+                    stream_sink("stdout" if key.fileobj is proc.stdout else "stderr", data)
                 if diagnostic is not None:diagnostic(data)
                 if capture is not None and key.fileobj is proc.stdout:
                     if len(capture)+len(data)>8*1024*1024:
@@ -407,7 +421,7 @@ def drain(proc,deadline,limit,cancelled,channel=None,capture=None,diagnostic=Non
                     except queue.Full:
                         return "transport_backpressure",count
 
-def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False,expected_manifest=None,expected_grant=None,expected_snapshot=None,sidecars=None,argv_factory=None,diagnostic_sink=None,environment_lock=None):
+def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_factory=Docker,channel=None,commit=None,export=False,expected_manifest=None,expected_grant=None,expected_snapshot=None,sidecars=None,argv_factory=None,diagnostic_sink=None,environment_lock=None,stream_sink=None,run_deadline=None,expected_runtime_sha256=None):
     root=project.root_path(root)
     argv=command(argv)
     if sidecars is not None and (docker_factory is not Docker or export or channel is not None or argv_factory is None):
@@ -439,9 +453,12 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
     watchdog=None
     backend=None
     started=time.monotonic()
+    deadline = started + grant.seconds
+    if run_deadline is not None:
+        deadline = min(deadline, run_deadline)
     create_uncertain=False
     def remaining():
-        left=started+grant.seconds-time.monotonic()
+        left=deadline-time.monotonic()
         if left<=0:
             raise subprocess.TimeoutExpired("sandbox deadline",grant.seconds)
         return left
@@ -462,6 +479,8 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
             record["grant_sha256"]="sha256:"+project.digest(project.json_bytes(asdict(grant)))
             backend=docker_factory(state)
             record["backend"]=backend.info(grant,timeout=min(15,remaining()))
+            if expected_runtime_sha256 is not None and record["backend"].get("runtime_sha256") != expected_runtime_sha256:
+                raise res.ContractError("Runtime build differs from protected policy")
             record["state"]="creating"
             save(journal,record)
             work_grant=grant
@@ -471,53 +490,67 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                 from .sandbox_watchdog import Watchdog
                 record["sidecars"]=names(name,[s for s in sidecars if s["adapter"] in KINDS])
                 save(journal,record)
-                watchdog=Watchdog(state,name,started+grant.seconds,grant.cleanup_seconds)
+                watchdog=Watchdog(state,name,deadline,grant.cleanup_seconds)
                 watchdog.ready(min(5,remaining()))
                 create_uncertain=True
                 work_grant,network,descriptors=start_services(backend,name,grant,sidecars,remaining,watchdog,diagnostic_sink,service_processes)
+                create_uncertain=False
                 record["observed_services"]=[{"id":d["id"],"image":d["observed_image"],"runtime":d["observed_runtime"],"readiness":d["readiness_level"]} for d in descriptors]
                 save(journal,record)
                 argv=command(argv_factory(descriptors))
                 if watchdog.proc.poll() is not None:
                     raise res.ContractError("Service watchdog stopped before workload creation")
+            args=create_args(name,work_grant,snapshot,argv,channel is not None,export,network)
+            create_timeout=min(15,remaining())
             create_uncertain=True
-            backend.require(create_args(name,work_grant,snapshot,argv,channel is not None,export,network),timeout=min(15,remaining()))
+            backend.require(args,timeout=create_timeout)
             create_uncertain=False
             assert_config(backend.inspect(name,timeout=min(10,remaining())),work_grant,snapshot,channel is not None,network)
             if cancelled():
                 record["outcome"]="cancelled"
-            elif time.monotonic()-started>=grant.seconds:
+            elif time.monotonic()>=deadline:
                 record["outcome"]="timed_out"
             else:
                 # Real backend always gets an independent deadline/parent-death
                 # watchdog before any workload starts. Test doubles never launch Docker.
                 if docker_factory is Docker and watchdog is None:
                     from .sandbox_watchdog import Watchdog
-                    watchdog=Watchdog(state,name,started+grant.seconds,grant.cleanup_seconds)
+                    watchdog=Watchdog(state,name,deadline,grant.cleanup_seconds)
                     watchdog.ready(min(5,remaining()))
                 record["state"]="running"
                 save(journal,record)
+                remaining()
                 proc=backend.start(name,channel is not None)
+                operator_cancelled=False
                 def stop():
-                    return cancelled() or (watchdog is not None and watchdog.proc.poll() is not None)
-                status,count=drain(proc,started+grant.seconds,grant.log_mib*policy.MIB,stop,channel,capture,
-                                   (lambda data:diagnostic_sink("workload",data)) if diagnostic_sink else None)
-                if time.monotonic()>=started+grant.seconds:
+                    nonlocal operator_cancelled
+                    operator_cancelled=cancelled()
+                    return operator_cancelled or (watchdog is not None and watchdog.proc.poll() is not None)
+                status,count=drain(proc,deadline,grant.log_mib*policy.MIB,stop,channel,capture,
+                                   (lambda data:diagnostic_sink("workload",data)) if diagnostic_sink else None, stream_sink)
+                if operator_cancelled:
+                    status="cancelled"
+                elif time.monotonic()>=deadline:
                     status="timed_out"
                 elif watchdog is not None and watchdog.proc.poll() is not None:
                     status="watchdog_failed"
                 record["output_bytes"]=count
                 record["outcome"]=status
                 if status=="exited":
-                    proc.wait(timeout=max(0.1,started+grant.seconds-time.monotonic()))
+                    attached=proc.wait(timeout=max(0.1,deadline-time.monotonic()))
                     observation=backend.inspect(name,timeout=min(10,remaining()))["State"]
-                    if observation.get("Running") is not False:
+                    if observation.get("Running") is not False or observation.get("Status")!="exited":
                         raise res.ContractError("Container did not terminate")
-                    if observation.get("Error"):
+                    if type(observation.get("OOMKilled")) is not bool or not isinstance(observation.get("Error"),str):
+                        raise res.ContractError("Incomplete container exit observation")
+                    if observation["Error"]:
                         record["startup_error"]=True
+                        raise res.ContractError("Container reported a startup error")
                     code=observation["ExitCode"]
-                    if type(code) is not int:
+                    if type(code) is not int or not 0<=code<=255:
                         raise res.ContractError("Invalid exit status")
+                    if code==0 and attached!=0:
+                        raise res.ContractError("Container output transport failed")
                     record["exit_code"]=code
                     record["outcome"]="oom" if observation.get("OOMKilled") else ("completed" if code==0 else "failed")
                     if record["outcome"]=="completed" and any(not backend.inspect(child,timeout=min(10,remaining()))["State"]["Running"] for child in record.get("sidecars",[])):
@@ -550,7 +583,7 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                     observed=watchdog.finish(grant.cleanup_seconds)
                     record["watchdog"]=observed
                     record["cleanup_confirmed"]=observed.get("cleanup_confirmed") is True
-                    if observed.get("trigger")=="deadline" and record["outcome"] not in ("completed","failed","oom"):
+                    if observed.get("trigger")=="deadline" and record["outcome"] not in ("completed","failed","oom","cancelled"):
                         record["outcome"]="timed_out"
                         record["exit_code"]=None
                     if not record["cleanup_confirmed"] and record["outcome"]=="completed":

@@ -1,0 +1,223 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "verification-statement-v1",
+  "$defs": {
+    "process": {
+      "type": "object",
+      "required": [
+        "bound",
+        "closed",
+        "outcome",
+        "exit",
+        "startup_error",
+        "credential_canary"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "bound": {
+          "type": "boolean"
+        },
+        "closed": {
+          "type": "boolean"
+        },
+        "outcome": {
+          "enum": [
+            "completed",
+            "failed",
+            "error",
+            "blocked",
+            "oom",
+            "timed_out",
+            "cancelled",
+            "output_limit",
+            "watchdog_failed",
+            "service_failed"
+          ]
+        },
+        "exit": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startup_error": {
+          "type": "boolean"
+        },
+        "credential_canary": {
+          "type": "boolean"
+        }
+      }
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  },
+  "type": "object",
+  "required": [
+    "version",
+    "plan",
+    "challenge",
+    "started",
+    "finished",
+    "run_elapsed_ms",
+    "provision",
+    "checks",
+    "receipts",
+    "verdict"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "plan": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "challenge": {
+      "type": "string",
+      "pattern": "^([a-f0-9]{2}){16,32}$"
+    },
+    "started": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "run_elapsed_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "finished": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "provision": {
+      "$ref": "#/$defs/process"
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "definition",
+          "process",
+          "stdout_sha256"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "definition": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "process": {
+            "$ref": "#/$defs/process"
+          },
+          "stdout_sha256": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        }
+      },
+      "minItems": 0,
+      "maxItems": 64
+    },
+    "receipts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "run",
+          "image",
+          "runtime",
+          "runtime_sha256",
+          "snapshot",
+          "grant",
+          "lock",
+          "elapsed_ms"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "run": {
+            "type": "string",
+            "pattern": "^aet-[a-f0-9]{32}$"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runtime_sha256": {
+            "anyOf": [
+              { "$ref": "#/$defs/digest" },
+              { "type": "null" }
+            ]
+          },
+          "runtime": {
+            "enum": [
+              "runsc",
+              null
+            ]
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "grant": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lock": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 65
+    },
+    "verdict": {
+      "enum": [
+        "passed",
+        "failed",
+        "blocked"
+      ]
+    }
+  }
+}

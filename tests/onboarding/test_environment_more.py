@@ -44,7 +44,7 @@ class MoreEnvironmentTests(ProjectFixture,unittest.TestCase):
             with self.assertRaises(res.ContractError):mock.routes(json.dumps({"routes":[value]}).encode())
         value={"routes":[{"path":f"/x{i}","status":200,"body":"a"*3000} for i in range(8)]}
         with self.assertRaises(res.ContractError):mock.routes(json.dumps(value).encode())
-    @unittest.skipUnless(sys.platform=="linux","Linux selector")
+    @unittest.skipIf(sys.platform=="win32","POSIX pipe selector")
     def test_diagnostic_drain(self):
         proc=subprocess.Popen([sys.executable,"-c","import sys;print('out');print('err',file=sys.stderr)"],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         chunks=[]

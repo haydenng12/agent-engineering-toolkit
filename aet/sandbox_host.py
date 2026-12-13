@@ -22,39 +22,81 @@ def ledger():
         raise res.ContractError("Unsafe shared operator ledger")
     return p
 
-def reserve(state,name,values,maximum,*,directory=None):
-    d=ledger() if directory is None else directory
-    with FileLock(str(d/"lock"),timeout=5):
-        total={k:0 for k in maximum}
-        for path in d.glob("aet-*.json"):
-            if path.is_symlink() or not path.is_file():
-                raise res.ContractError("Invalid shared reservation")
-            r=json.loads(project.read_bytes(d,path.name,65536))
-            if set(r)!={"state","name","reservation"} or path.stem!=r["name"]:
-                raise res.ContractError("Invalid shared reservation")
-            if set(r["reservation"])!=set(maximum):
-                raise res.ContractError("Invalid shared resource fields")
-            for key,value in r["reservation"].items():
-                if type(value) is not int or value<=0:
-                    raise res.ContractError("Invalid shared resource amount")
-                total[key]+=value
-        if any(total[k]+values[k]>maximum[k] for k in maximum):
+def validate_name(name):
+    if not isinstance(name,str) or not re.fullmatch(r"aet-[a-f0-9]{32}",name):
+        raise res.ContractError("Invalid shared run identity")
+
+def validate_amounts(values, maximum):
+    if (not isinstance(values, dict) or not values
+            or any(not key for key in values)
+            or (maximum is not None and set(values) != set(maximum))):
+        raise res.ContractError("Invalid shared resource fields")
+    if any(type(v) is not int or v <= 0 for v in values.values()):
+        raise res.ContractError("Invalid shared resource amount")
+
+
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate reservation field")
+    return result
+
+
+def read_record(path, maximum):
+    validate_name(path.stem)
+    info = path.lstat()
+    if path.suffix != ".json" or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise res.ContractError("Invalid shared reservation")
+    try:
+        raw = project.read_bytes(path.parent, path.name, 65536)
+        record = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+    except (ValueError, RecursionError):
+        raise res.ContractError("Invalid shared reservation JSON") from None
+    if (not isinstance(record, dict) or set(record) != {"state", "name", "reservation"}
+            or path.stem != record["name"] or not isinstance(record["state"], str)
+            or not Path(record["state"]).is_absolute() or "\0" in record["state"]):
+        raise res.ContractError("Invalid shared reservation")
+    validate_amounts(record["reservation"], maximum)
+    return record
+
+
+def reserve(state, name, values, maximum, *, directory=None):
+    validate_name(name)
+    validate_amounts(values, maximum)
+    if not Path(state).is_absolute():
+        raise res.ContractError("Invalid shared reservation owner")
+    d = ledger() if directory is None else directory
+    with FileLock(str(d / "lock"), timeout=5):
+        total = {k: 0 for k in maximum}
+        for path in d.iterdir():
+            # An interrupted atomic write can leave an unpublished temporary file.
+            if path.name == "lock" or path.name.startswith(".aet-tmp-"):
+                continue
+            record = read_record(path, maximum)
+            for key, value in record["reservation"].items():
+                total[key] += value
+        if any(total[k] + values[k] > maximum[k] for k in maximum):
             raise res.ContractError("Cross-state operator resource limit exceeded")
-        p=d/(name+".json")
-        if p.exists():
+        path = d / (name + ".json")
+        if path.exists():
             raise res.ContractError("Duplicate shared run identity")
-        project.atomic_write(p,project.json_bytes({"state":str(state),"name":name,"reservation":values}),None)
+        record = {"state": str(state), "name": name, "reservation": values}
+        project.atomic_write(path, project.json_bytes(record), None)
         fsync_dir(d)
 
-def release(state,name,*,directory=None):
-    d=ledger() if directory is None else directory
-    if not re.fullmatch(r"aet-[a-f0-9]{32}",name):
-        raise res.ContractError("Invalid shared run identity")
-    with FileLock(str(d/"lock"),timeout=5):
-        p=d/(name+".json")
-        if not p.exists():return
-        r=json.loads(project.read_bytes(d,p.name,65536))
-        if r.get("state")!=str(state) or r.get("name")!=name:
+
+def release(state, name, *, directory=None):
+    validate_name(name)
+    d = ledger() if directory is None else directory
+    from .sandbox import DEFAULT_LIMITS
+    with FileLock(str(d / "lock"), timeout=5):
+        path = d / (name + ".json")
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return
+        record = read_record(path, DEFAULT_LIMITS if directory is None else None)
+        if record["state"] != str(state):
             raise res.ContractError("Shared reservation owner mismatch")
-        p.unlink()
+        path.unlink()
         fsync_dir(d)

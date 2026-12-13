@@ -4,6 +4,8 @@
 
 Deterministic code owns authorization, routing, validation, deadlines and final gates. Models interpret requirements and review ambiguous quality. Provider code stays in adapters; reuse established libraries and runtimes. No subsystem is allowed to authorize itself. All contracts are versioned; unknown versions block.
 
+[Agent review and release authority](../specifications/agent-review.md) defines how a solo owner can delegate implementation and review to separate agents. AET enforces permissions outside the harness. A harness-internal subagent with inherited write privileges cannot serve as a protected reviewer.
+
 ## Trust boundaries
 
 - Trusted controller: installed separately from candidate checkout; reads approved policies, owns run ID, budgets, snapshot identity, scheduler and cleanup. Candidate code cannot modify it or its storage.

@@ -2,7 +2,7 @@ name: Sandbox backend qualification (explicit)
 on:
   workflow_dispatch:
   push:
-    branches: ['qualify-sandbox/**']
+    branches: ['qualify-sandbox/**', 'phase-1e-trusted-verification']
 permissions:
   contents: read
 concurrency:
@@ -44,6 +44,8 @@ jobs:
           echo "AET_SANDBOX_TEST_IMAGE=$(docker image inspect python:3.12-slim --format '{{.Id}}')" >> "$GITHUB_ENV"
       - name: Test stronger backend using actual sandbox
         run: python -m unittest discover -s tests/sandbox_qualification -p test_runsc.py -v
+      - name: Verify signed passing, failing and blocked candidates
+        run: python -m unittest discover -s tests/sandbox_qualification -p test_verification_run.py -v
       - name: Runtime diagnostics on failure (disposable fixture only)
         if: failure()
         run: sudo journalctl -u docker -u containerd --since '10 minutes ago' --no-pager -n 150

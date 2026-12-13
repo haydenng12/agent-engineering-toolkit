@@ -139,7 +139,7 @@ def walk(lock,content):
              "CONTEXT.md":f"# Catalog\n\n[Stage]({stage}/CONTEXT.md)\n".encode(),
              stage+"/CONTEXT.md":("# Stage\n\n## Inputs\n"+"\n".join("- Reference: "+chr(96)+posixpath.relpath(p,stage)+chr(96) for p in cold["inputs"])+"\n\n## References\n"+"\n".join("[Reference](../"+r["path"]+")" for r in lock["references"])+"\n").encode()}
     with tempfile.TemporaryDirectory(prefix="aet-icm-") as tmp:
-        root=Path(tmp)/"workspace";root.mkdir()
+        root=Path(tmp).resolve()/"workspace";root.mkdir()
         for name,raw in content.items():
             target=project.path_at(root,name)
             target.parent.mkdir(parents=True,exist_ok=True)

@@ -8,8 +8,16 @@ from aet import sandbox as sb, sandbox_watchdog as wd
 from contracts import res
 from test_sandbox import ProjectFixture,parse
 
-@unittest.skipUnless(sys.platform=="linux","Linux control backend")
 class BackendTests(ProjectFixture,unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.private_test_state()
+        # All daemon calls are fakes in this suite, including Linux preflight.
+        from types import SimpleNamespace
+        platform = patch.object(sb, "sys", SimpleNamespace(platform="linux"))
+        platform.start()
+        self.addCleanup(platform.stop)
+
     def backend(self):
         state=sb.init_state(self.root,self.parent/"state")
         with patch("aet.sandbox.shutil.which",return_value="/usr/bin/docker"):
@@ -35,6 +43,20 @@ class BackendTests(ProjectFixture,unittest.TestCase):
             return [json.dumps(i).encode(),json.dumps([im]).encode()]
         with patch.object(d,"require",side_effect=responses()):
             self.assertEqual(d.info(g)["runtime"],"runc")
+        from dataclasses import replace
+        import hashlib
+        runtime = self.parent / "fixture-runsc"
+        runtime.write_bytes(b"reviewed runtime")
+        runsc = replace(g, runtime="runsc")
+        for location in (None, "runsc", str(self.parent), str(runtime)):
+            config = {**info, "Runtimes": {"runsc": {"path": location}}}
+            with self.subTest(path=location), patch.object(d, "require", side_effect=responses(config)):
+                if location == str(runtime):
+                    expected = "sha256:" + hashlib.sha256(runtime.read_bytes()).hexdigest()
+                    self.assertEqual(d.info(runsc)["runtime_sha256"], expected)
+                else:
+                    with self.assertRaises(res.ContractError):
+                        d.info(runsc)
         for key,value in (("OSType","windows"),("CgroupVersion","1"),("CgroupDriver","unknown"),
                           ("MemoryLimit",False),("SwapLimit",False),("CpuCfsQuota",False),
                           ("PidsLimit",False),("SecurityOptions",[]),("Runtimes",{})):

@@ -28,8 +28,8 @@ class CandidateTests(ProjectFixture,unittest.TestCase):
         delete={**entry,"operation":"delete","after_sha256":None,"data":None}
         self.assertEqual(ap.validate_changes({**doc,"changes":[delete]},parse(),baseline),[("src/main.py",None,False)])
 
-    @unittest.skipUnless(sys.platform=="linux","Linux state")
     def test_stage_and_reject_staleness(self):
+        self.private_test_state()
         (self.root/"app/src").mkdir(parents=True)
         (self.root/"app/src/a.py").write_bytes(b"old")
         fixture=Path(__file__).resolve().parents[2]/"fixtures/res-v1/service-project"
@@ -112,7 +112,13 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
             for name in ("invalid","wrong","empty","redirect","type","missing","large","short","chunk"):
                 with self.assertRaises(res.ContractError):
                     await br.local_call(replace(route,endpoint=f"http://127.0.0.1:{server.server_port}/{name}"),"hello",time.monotonic()+3)
-            with self.assertRaises(res.ContractError):await br.local_call(route,"hello",time.monotonic()-1)
+            with patch("asyncio.to_thread") as worker:
+                with self.assertRaises(res.ContractError):
+                    await br.local_call(route, "hello", time.monotonic()-1)
+                worker.assert_not_called()
+            with patch("asyncio.to_thread", side_effect=asyncio.TimeoutError):
+                with self.assertRaisesRegex(res.ContractError, "timed out"):
+                    await br.local_call(route, "hello", time.monotonic()+3)
         finally:server.shutdown();server.server_close();thread.join(timeout=5)
 
     async def test_aggregate_reservation_and_session_binding(self):
@@ -145,7 +151,8 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
                     {**grant,"routes":[{}]},{**grant,"routes":[{**asdict(route),"kind":"provider"}]}):
             with self.assertRaises(res.ContractError):br.authorized_broker(encode(bad))
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)/"project";root.mkdir()
-            path=Path(tmp)/"grant.json";path.write_bytes(encode(grant))
+            parent=Path(tmp).resolve()
+            root=parent/"project";root.mkdir()
+            path=parent/"grant.json";path.write_bytes(encode(grant))
             self.assertEqual(br.load_authorized_broker(path,root).session_id,"sid")
             with self.assertRaises(res.ContractError):br.load_authorized_broker(root/"grant.json",root)
