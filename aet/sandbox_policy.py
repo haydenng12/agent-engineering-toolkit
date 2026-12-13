@@ -100,6 +100,7 @@ def validate_grant(grant):
     return parse(project.json_bytes({"version":1,**asdict(grant)}))
 
 def external_path(path, root):
+    root=Path(root).resolve(strict=True)
     p=Path(path).absolute()
     if any(q.is_symlink() or (hasattr(q,"is_junction") and q.is_junction()) for q in (p,*p.parents)):
         raise res.ContractError("Symlinked operator path")

@@ -28,8 +28,8 @@ class CandidateTests(ProjectFixture,unittest.TestCase):
         delete={**entry,"operation":"delete","after_sha256":None,"data":None}
         self.assertEqual(ap.validate_changes({**doc,"changes":[delete]},parse(),baseline),[("src/main.py",None,False)])
 
-    @unittest.skipUnless(sys.platform=="linux","Linux state")
     def test_stage_and_reject_staleness(self):
+        self.private_test_state()
         (self.root/"app/src").mkdir(parents=True)
         (self.root/"app/src/a.py").write_bytes(b"old")
         fixture=Path(__file__).resolve().parents[2]/"fixtures/res-v1/service-project"
@@ -145,7 +145,8 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
                     {**grant,"routes":[{}]},{**grant,"routes":[{**asdict(route),"kind":"provider"}]}):
             with self.assertRaises(res.ContractError):br.authorized_broker(encode(bad))
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)/"project";root.mkdir()
-            path=Path(tmp)/"grant.json";path.write_bytes(encode(grant))
+            parent=Path(tmp).resolve()
+            root=parent/"project";root.mkdir()
+            path=parent/"grant.json";path.write_bytes(encode(grant))
             self.assertEqual(br.load_authorized_broker(path,root).session_id,"sid")
             with self.assertRaises(res.ContractError):br.load_authorized_broker(root/"grant.json",root)

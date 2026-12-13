@@ -46,6 +46,18 @@ class ProjectFixture:
         project.initialize(self.root,project.discover(self.root),apply=True)
         self.bundle=project.load(self.root)
 
+    def private_test_state(self):
+        """Controller simulations can use private fixture state without a Linux daemon."""
+        if sys.platform == "linux":
+            return
+        def fixture_state(root, path):
+            state = sp.external_path(path, root)
+            state.mkdir(mode=0o700, exist_ok=True)
+            return state
+        stub = patch.object(sb, "init_state", side_effect=fixture_state)
+        stub.start()
+        self.addCleanup(stub.stop)
+
 class PolicyTests(ProjectFixture,unittest.TestCase):
     def test_grant_rejects_invalid_values(self):
         for k,v in (("version",True),("image","python:latest"),("runtime","host"),("roles",[]),
@@ -144,8 +156,8 @@ class PolicyTests(ProjectFixture,unittest.TestCase):
             with self.assertRaises(res.ContractError):
                 sb.command(argv)
 
-@unittest.skipUnless(sys.platform=="linux","Linux supervisor only")
-class LinuxTests(ProjectFixture,unittest.TestCase):
+class SupervisorTests(ProjectFixture,unittest.TestCase):
+    @unittest.skipIf(sys.platform=="win32","POSIX nonblocking pipe transport")
     def test_transport_and_bounds(self):
         d=sb.Duplex()
         for bad in (None,b"",b"a"*65537):
@@ -177,6 +189,14 @@ class LinuxTests(ProjectFixture,unittest.TestCase):
         for _ in range(16):q.send(b"a")
         with self.assertRaises(res.ContractError):q.send(b"a")
     def test_supervisor_mock_daemon_and_recovery(self):
+        self.private_test_state()
+        if sys.platform == "win32":
+            def completed(proc, *args, **kwargs):
+                stdout, stderr = proc.communicate(timeout=5)
+                return "exited", len(stdout) + len(stderr)
+            stub = patch.object(sb, "drain", side_effect=completed)
+            stub.start()
+            self.addCleanup(stub.stop)
         state=self.parent/"state"
         class Fake:
             def __init__(self,state):self.name=None
@@ -206,6 +226,7 @@ class LinuxTests(ProjectFixture,unittest.TestCase):
         self.assertFalse((state/record["name"]/"source").exists())
 
     def test_admission_limit_and_pending_recovery(self):
+        self.private_test_state()
         state=sb.init_state(self.root,self.parent/"state")
         maximum=sb.limits(state)
         self.assertEqual(maximum["max_runs"],2)
@@ -227,6 +248,7 @@ class LinuxTests(ProjectFixture,unittest.TestCase):
         with self.assertRaises(res.ContractError):sb.limits(state)
         path.write_text("[]")
         with self.assertRaises(res.ContractError):sb.limits(state)
+    @unittest.skipIf(sys.platform=="win32","POSIX pipe selector")
     def test_watchdog_lease_and_deadline(self):
         import os
         from aet.sandbox_watchdog import wait_trigger,main
@@ -241,3 +263,69 @@ class LinuxTests(ProjectFixture,unittest.TestCase):
             if w is not None:os.close(w)
         self.assertEqual(main([]),2)
         self.assertEqual(main([str(self.parent),"bad","1","10"]),2)
+
+class SupervisorReceiptTests(ProjectFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.private_test_state()
+        self.state=self.parent/"state"
+
+    def test_startup_resource_exit_and_cleanup_faults(self):
+        from unittest.mock import Mock
+        from aet.verification import receipt
+        for state, expected in (({"Running":True},"error"), ({"Running":False,"ExitCode":"0"},"error"),
+                                ({"Running":False,"ExitCode":1},"failed"),
+                                ({"Running":False,"ExitCode":137,"OOMKilled":True},"oom"),
+                                ({"Running":False,"ExitCode":0,"Error":"synthetic"},"completed")):
+            with self.subTest(state=state):
+                backend=Mock()
+                effective=sp.effective(parse(),self.bundle,Role.EXPLORER)
+                def inspect(name,timeout):
+                    result=inspect_fixture(effective,self.state/name/"source")
+                    result["State"]=state
+                    return result
+                backend.inspect.side_effect=inspect
+                backend.info.return_value={"image":effective.image,"runtime":effective.runtime}
+                backend.cleanup.return_value=True
+                backend.start.return_value.poll.return_value=0
+                with patch.object(sb,"drain",return_value=("exited",0)):
+                    r=sb.execute(self.root,self.state,parse(),Role.EXPLORER,["python"],
+                                 docker_factory=lambda state:backend)
+                self.assertEqual(r["outcome"],expected)
+                self.assertTrue(r["cleanup_confirmed"])
+                self.assertEqual(receipt(r)["image"],effective.image)
+                if "Error" in state:
+                    self.assertTrue(r["startup_error"])
+
+    def test_cancelled_before_start_and_failed_creation(self):
+        from unittest.mock import Mock
+        effective=sp.effective(parse(),self.bundle,Role.EXPLORER)
+        backend=Mock()
+        backend.info.return_value={"image":effective.image,"runtime":effective.runtime}
+        backend.inspect.side_effect=lambda name,timeout:inspect_fixture(effective,self.state/name/"source")
+        backend.cleanup.return_value=True
+        opts=dict(docker_factory=lambda state:backend)
+        r=sb.execute(self.root,self.state,parse(),Role.EXPLORER,["x"],cancelled=lambda:True,**opts)
+        self.assertEqual(r["outcome"],"cancelled")
+        backend.start.assert_not_called()
+        backend.require.side_effect=OSError("ambiguous creation")
+        r=sb.execute(self.root,self.state,parse(),Role.EXPLORER,["x"],**opts)
+        self.assertEqual(r["state"],"cleanup_pending")
+        self.assertTrue(r["create_uncertain"])
+        self.assertFalse(r["cleanup_confirmed"])
+        with self.assertRaises(res.ContractError):
+            sb.execute(self.root,self.state,parse(),Role.EXPLORER,["x"],**opts)
+        reports=sb.recover(self.root,self.state,apply=True,**opts)["runs"]
+        self.assertTrue(reports[0]["cleanup_confirmed"])
+
+    def test_approval_mismatches_and_unsupported_capabilities(self):
+        from unittest.mock import Mock
+        factory=Mock()
+        for option in ({"expected_manifest":"different"},{"expected_grant":"different"},{"export":True},
+                       {"environment_lock":{}},{"sidecars":[{}]}):
+            with self.subTest(option=option),self.assertRaises(res.ContractError):
+                sb.execute(self.root,self.state,parse(),Role.EXPLORER,["x"],docker_factory=factory,**option)
+        r=sb.execute(self.root,self.state,parse(),Role.EXPLORER,["x"],docker_factory=factory,expected_snapshot="different")
+        self.assertEqual(r["outcome"],"error")
+        self.assertTrue(r["cleanup_confirmed"])
+        factory.assert_not_called()

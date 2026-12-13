@@ -8,8 +8,16 @@ from aet import sandbox as sb, sandbox_watchdog as wd
 from contracts import res
 from test_sandbox import ProjectFixture,parse
 
-@unittest.skipUnless(sys.platform=="linux","Linux control backend")
 class BackendTests(ProjectFixture,unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.private_test_state()
+        # All daemon calls are fakes in this suite, including Linux preflight.
+        from types import SimpleNamespace
+        platform = patch.object(sb, "sys", SimpleNamespace(platform="linux"))
+        platform.start()
+        self.addCleanup(platform.stop)
+
     def backend(self):
         state=sb.init_state(self.root,self.parent/"state")
         with patch("aet.sandbox.shutil.which",return_value="/usr/bin/docker"):

@@ -8,7 +8,7 @@ import stat
 import time
 
 from contracts import res
-from . import context_workspace, environment, project, sandbox, sandbox_git, sandbox_policy
+from . import context_workspace, environment, icm, project, sandbox, sandbox_git, sandbox_policy
 from .environment_contract import digest
 from .harness import Role
 from .harness_contract import require_digest
@@ -132,11 +132,17 @@ def plan(root, rules, grant, context):
                 or not lock["workflow"] or not any(s["id"] == rules["stage"] and s["role"] == "verifier"
                     and s["requires"] == [lock["stage"]] for s in lock["workflow"]["stages"])):
             raise evidence.VerificationError("ICM source, declarations or verifier stage mismatch")
+        if lock["source_analysis"] is not None:
+            from . import dependency_analysis
+            dependency_analysis.validate(root, lock["source_analysis"])
         for reference in lock["references"]:
             if reference["path"].startswith("_shared/extra-"):
                 raw = project.read_bytes(root, reference["source"], context_workspace.MAX_FILE)
-                if "sha256:" + project.digest(raw) != reference["sha256"]:
-                    raise evidence.VerificationError("ICM source reference changed")
+            else:
+                domain = Path(reference["path"]).stem
+                raw = icm.read(root, domain)[0] if project.layout(root) == "icm" else icm.render(domain, bundle[domain])
+            if "sha256:" + project.digest(raw) != reference["sha256"]:
+                raise evidence.VerificationError("ICM source reference changed")
         context_info = {k: lock[k] for k in ("context_sha256", "stage", "compiler_sha256", "upstream", "artifacts")}
         context_info.update(workflow=digest(lock["workflow"]), verifier_stage=rules["stage"])
     elif context is not None:

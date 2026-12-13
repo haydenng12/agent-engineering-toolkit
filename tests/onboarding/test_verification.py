@@ -113,7 +113,7 @@ class EvidenceTests(unittest.TestCase):
         st["receipts"][1]["run"] = st["receipts"][0]["run"]
         with self.assertRaises(res.ContractError):
             self.check(e.sign(st, self.key))
-        for key, val in (("version", 2), ("started", True), ("finished", 1), ("receipts", []),
+        for key, val in (("version", 2), ("started", True), ("finished", 1), ("receipts", []), ("receipts", self.statement["receipts"][:1]),
                          ("verdict", "unknown"), ("provision", {})):
             with self.subTest(field=key), self.assertRaises(res.ContractError):
                 self.check(e.sign({**self.statement, key: val}, self.key))
@@ -161,3 +161,48 @@ class EvidenceTests(unittest.TestCase):
             outcomes = list(pool.map(attempt, range(8)))
         self.assertEqual(outcomes.count(True), 1)
         self.assertEqual(e.load(self.directory / "evidence.json"), {"value": outcomes.index(True)})
+    def test_finalization_rejects_contradictory_controller_records_before_signing(self):
+        invalid = (("version", True), ("plan", ""), ("challenge", "unissued"), ("started", -1),
+                   ("finished", True), ("checks", {}), ("receipts", None))
+        for field, value in invalid:
+            with self.subTest(field=field), self.assertRaises(res.ContractError):
+                e.evaluate({**self.statement, field: value}, self.rules, self.plan)
+        for field, value in (("outcome", "success"), ("outcome","failed"), ("exit", -1), ("closed", 1)):
+            with self.subTest(field=field), self.assertRaises(res.ContractError):
+                e.process({**e.SUCCESS, field:value})
+        for proc, expected in (({"exit":3,"outcome":"failed"},"failed"),
+                               ({"exit":None,"outcome":"cancelled"},"blocked"),
+                               ({"closed":False},"blocked")):
+            st=copy.deepcopy(self.statement)
+            st["checks"][0]["process"].update(proc)
+            self.assertEqual(e.evaluate(st,self.rules,self.plan),expected)
+        st=copy.deepcopy(self.statement)
+        st.update(checks=[],receipts=st["receipts"][:1])
+        self.assertEqual(e.evaluate(st,self.rules,self.plan),"blocked")
+        st=copy.deepcopy(self.statement)
+        st["provision"]["closed"]=False
+        with self.assertRaises(res.ContractError):
+            e.evaluate(st,self.rules,self.plan)
+        for field,value in (("elapsed_ms",-1),("runtime","runc"),("snapshot","not-a-digest")):
+            st=copy.deepcopy(self.statement)
+            st["receipts"][0][field]=value
+            with self.subTest(field=field),self.assertRaises(res.ContractError):
+                e.evaluate(st,self.rules,self.plan)
+
+    def test_canonical_policy_and_signer_failure(self):
+        import subprocess
+        from unittest.mock import patch
+        original=v.policy(rules())
+        reordered=v.policy(dict(reversed(list(original.items()))))
+        self.assertEqual(digest(original),digest(reordered))
+        for field,value in (("id","another"),("argv",["/bin/false"]),("stdout_sha256",digest("other"))):
+            changed=copy.deepcopy(original)
+            changed["checks"][0][field]=value
+            self.assertNotEqual(digest(original),digest(v.policy(changed)))
+        with patch.object(e.subprocess,"run",side_effect=subprocess.TimeoutExpired("ssh-keygen",10)):
+            with self.assertRaisesRegex(res.ContractError,"timed out"):
+                e.sign(self.statement,self.key)
+        with self.assertRaises(res.ContractError):
+            e.publish(self.directory,{"large":"a"*e.LIMIT})
+        with self.assertRaises(res.ContractError):
+            e.load(self.directory)

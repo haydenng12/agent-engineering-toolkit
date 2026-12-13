@@ -2,6 +2,7 @@
 import base64
 from dataclasses import asdict
 import json
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -105,6 +106,8 @@ def stage(root,state_path,grant,name,*,approved_digest=None,apply=False):
                 directory.chmod(0o700)
             for path,data,executable in entries:
                 target=source/path
+                if os.name == "nt" and target.exists():
+                    target.chmod(0o600)
                 if data is None:
                     target.unlink()
                 else:
