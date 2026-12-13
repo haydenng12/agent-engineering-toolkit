@@ -75,6 +75,13 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.plan()["plan"]["working_inputs"], {"src/main.py":"modified"})
         self.git.side_effect = lambda root, args, size: self.commit.encode() if args[0]=="rev-parse" else b""
         self.assertEqual(self.plan()["plan"]["working_inputs"], {"src/main.py":"untracked"})
+        self.git.side_effect = lambda root, args, size: (self.commit.encode() if args[0]=="rev-parse"
+                                    else b"160000 commit gitlink" if args[-1]=="src" else b"")
+        self.plan(expected=2)
+        with patch("aet.verification.res.readiness", return_value={"blockers":["missing"]}):
+            self.plan(expected=2)
+        with patch("aet.verification.environment.plan", return_value={"manifest_sha256":digest("changed")}):
+            self.plan(expected=2)
         self.source.write_bytes(b"version https://git-lfs.github.com/spec/v1\n")
         self.plan(expected=2)
         self.source.write_bytes(b"fixture")
@@ -133,6 +140,8 @@ class ControllerTests(unittest.TestCase):
         execute.assert_not_called()
         run=self.invoke("run",*runopts,*options)
         self.assertEqual(execute.call_count,2)
+        self.assertTrue(self.invoke("check", "--evidence", run["evidence"], *options)["accepted"])
+        self.invoke("check", "--evidence", run["evidence"], *options, "--approved-plan", digest("other"), expected=2)
         self.invoke("run",*runopts,*options,expected=2)
         export=self.parent/"export"
         export.mkdir()
@@ -150,6 +159,18 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(reserved.is_dir())
         self.assertFalse((reserved / "evidence.json").exists())
         self.invoke("run", *runopts, *options, "--challenge", interrupted, expected=2)
+
+        for stop_at in (1, 2):
+            execute.reset_mock()
+            def unclosed(*args, **kwargs):
+                record = workload(*args, **kwargs)
+                if execute.call_count == stop_at:
+                    record["cleanup_confirmed"] = False
+                return record
+            execute.side_effect = unclosed
+            result = self.invoke("run", *runopts, *options, "--challenge", uuid.uuid4().hex, expected=2)
+            self.assertEqual(result["verdict"], "blocked")
+            self.assertEqual(execute.call_count, stop_at)
 
         def moved_head(*args, **kwargs):
             record = workload(*args, **kwargs)

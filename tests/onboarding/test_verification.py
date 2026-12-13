@@ -138,6 +138,10 @@ class EvidenceTests(unittest.TestCase):
                 e.validate_plan(plan, rules)
 
     def test_policy_and_bounded_json(self):
+        for overrides in ({"version": 1.0}, {"max_age": 1.0}, {"project": "example\n"},
+                          {"stage": "02_verify"}, {"context": digest("context")}):
+            with self.subTest(overrides=overrides), self.assertRaises(res.ContractError):
+                v.policy({**self.rules, **overrides})
         for field, value in (("version", True), ("project", "*"), ("max_age", 0), ("mode", "all"),
                              ("context", "x"), ("stage", "verifier"), ("checks", []), ("extra", True)):
             with self.subTest(field=field), self.assertRaises(res.ContractError):
@@ -258,3 +262,26 @@ class EvidenceTests(unittest.TestCase):
             e.publish(self.directory,{"large":"a"*e.LIMIT})
         with self.assertRaises(res.ContractError):
             e.load(self.directory)
+
+    def test_controller_identity_and_git_timeout(self):
+        from unittest.mock import Mock, patch
+        from aet import sandbox_git
+        dist = Mock(version="fixture", files=[Path("aet/verification.py"), Path("aet/worker.py")])
+        worker = self.directory / "worker.py"
+        worker.write_bytes(b"original")
+        dist.locate_file.side_effect = lambda p: worker if Path(p).name == "worker.py" else Path(v.__file__)
+        with patch.object(v.metadata, "distribution", return_value=dist):
+            before = v.controller()
+            worker.write_bytes(b"substituted")
+            self.assertNotEqual(before, v.controller())
+            dist.files = []
+            with self.assertRaises(res.ContractError):
+                v.controller()
+        with patch.object(v.metadata, "distribution", side_effect=v.metadata.PackageNotFoundError):
+            with self.assertRaises(res.ContractError):
+                v.controller()
+        (self.directory / ".git").mkdir()
+        with patch.object(sandbox_git.shutil, "which", return_value="git"), patch.object(
+                subprocess, "run", side_effect=subprocess.TimeoutExpired("sensitive", 10)):
+            with self.assertRaisesRegex(res.ContractError, "^Git object read timed out$"):
+                sandbox_git.git_read(self.directory, ["rev-parse", "HEAD"], 80)

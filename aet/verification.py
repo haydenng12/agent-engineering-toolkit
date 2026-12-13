@@ -62,7 +62,10 @@ def policy(value):
 
 
 def controller():
-    dist = metadata.distribution("agent-engineering-toolkit")
+    try:
+        dist = metadata.distribution("agent-engineering-toolkit")
+    except metadata.PackageNotFoundError:
+        raise evidence.VerificationError("Installed controller metadata unavailable") from None
     # Include installed code, workers, schemas and data, excluding generated caches.
     entries = {p.as_posix(): project.digest(dist.locate_file(p).read_bytes()) for p in dist.files or ()
                if p.parts[0] in {"aet", "contracts", "aet_schema_data"} and "__pycache__" not in p.parts}
