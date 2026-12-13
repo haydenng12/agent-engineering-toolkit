@@ -43,7 +43,7 @@ def reserve(state,name,values,maximum,*,directory=None):
                 raise res.ContractError("Invalid shared reservation")
             try:
                 r=json.loads(project.read_bytes(d,path.name,65536))
-            except (ValueError, UnicodeError) :
+            except (ValueError, UnicodeError):
                 raise res.ContractError("Invalid shared reservation JSON") from None
             if not isinstance(r,dict) or set(r)!={"state","name","reservation"} or path.stem!=r["name"]:
                 raise res.ContractError("Invalid shared reservation")
@@ -67,7 +67,7 @@ def release(state,name,*,directory=None):
         if not p.exists():return
         try:
             r=json.loads(project.read_bytes(d,p.name,65536))
-        except (ValueError, UnicodeError) :
+        except (ValueError, UnicodeError):
             raise res.ContractError("Invalid shared reservation JSON") from None
         if not isinstance(r,dict) or r.get("state")!=str(state) or r.get("name")!=name:
             raise res.ContractError("Shared reservation owner mismatch")
