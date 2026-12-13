@@ -138,8 +138,18 @@ class ControllerTests(unittest.TestCase):
         execute=self.start_patch("aet.sandbox.execute",side_effect=workload)
         self.invoke("run",*runopts,*options,"--approved-plan",digest("wrong"),expected=2)
         execute.assert_not_called()
+        gate = self.parent / "gate"
+        gateopts = ["--ledger", gate, "--candidate", self.commit, "--approved-plan", approved["plan_sha256"]]
+        self.invoke("issue", *gateopts, expected=2)
+        gate.mkdir(mode=0o700)
+        ticket = self.invoke("issue", *gateopts)
+        options[3] = ticket["challenge"]
         run=self.invoke("run",*runopts,*options)
         self.assertEqual(execute.call_count,2)
+        decide = [*gateopts, *options[2:], "--evidence", run["evidence"]]
+        self.invoke("decide", *decide, "--candidate", "b"*40, expected=2)
+        self.assertTrue(self.invoke("decide", *decide)["accepted"])
+        self.invoke("decide", *decide, expected=2)
         self.assertTrue(self.invoke("check", "--evidence", run["evidence"], *options)["accepted"])
         self.invoke("check", "--evidence", run["evidence"], *options, "--approved-plan", digest("other"), expected=2)
         self.invoke("run",*runopts,*options,expected=2)

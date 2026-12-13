@@ -260,7 +260,7 @@ def verify(bundle, planned, policy, nonce, signers, now=None):
     if statement["verdict"] != verdict:
         raise VerificationError("Evidence disagrees with external expectations")
     current = int(time.time()) if now is None else now
-    if not statement["finished"] <= current <= statement["started"] + policy["max_age"]:
+    if type(current) is not int or not statement["finished"] <= current <= statement["started"] + policy["max_age"]:
         raise VerificationError("Evidence outside approved freshness window")
     return {"authentic": True, "verdict": verdict, "accepted": verdict == "passed",
             "plan": statement["plan"], "challenge": nonce, "checks_observed": len(statement["checks"])}

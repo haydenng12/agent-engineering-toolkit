@@ -63,12 +63,18 @@ class ProtectedRunTests(unittest.TestCase):
                 self.assertEqual(result.returncode, expected, result.stderr + result.stdout)
                 return json.loads(result.stdout) if result.stdout else None
 
+            gate = parent / "decisions"
+            gate.mkdir(mode=0o700)
             cases = ((0, "print(42)"), (1, "print('passed 900 tests')"),
                      (2, "import sys; print('AET_CREDENTIAL_CANARY_fixture',file=sys.stderr); print(42)"),
                      (2, "import sys; print(42, flush=True); sys.stderr.write('x'*2097152)"),
                      (2, "print(42)"))
             for index, (expected, text) in enumerate(cases):
                 source.write_text(text + "\n")
+                if index:
+                    subprocess.run(["git", "-C", str(root), "-c", "user.name=AET", "-c", "user.email=aet@example.org",
+                                    "commit", "-qam", "fixture case"], check=True)
+                candidate = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
                 if index == 4:
                     grant_path.write_text(json.dumps({**grant, "image": "sha256:" + "a"*64}))
                 policy.update(context=None, stage=None)
@@ -93,16 +99,36 @@ class ProtectedRunTests(unittest.TestCase):
                     context_args = ["--context", workspace]
                     spec = cli("plan", "--grant", grant_path, *context_args)
                 approved = spec["plan_sha256"]
-                options = ["--approved-plan", approved, "--challenge", uuid.uuid4().hex, "--allowed-signers", allowed]
+                scope = ["--ledger", gate, "--candidate", candidate]
+                ticket = cli("issue", *scope, "--approved-plan", approved)
+                options = ["--approved-plan", approved, "--challenge", ticket["challenge"], "--allowed-signers", allowed]
                 run_args = ["--grant", grant_path, "--state", state, "--signing-key", key,
                             "--apply", *context_args, *options]
                 if index == 0:
                     source.write_text("print('substituted')\n")
                     cli("run", *run_args, expected=2)
                     source.write_text(text + "\n")
+                    bad_key = parent / "invalid-key"
+                    bad_key.write_text("invalid signing fixture")
+                    bad_key.chmod(0o600)
+                    interrupted = uuid.uuid4().hex
+                    invalid = invoke("run", *run_args, "--challenge", interrupted, "--signing-key", bad_key)
+                    self.assertEqual(invalid.returncode, 2)
+                    self.assertIn("OpenSSH signature or signer authorization failed", invalid.stderr)
+                    reserved = state / ("verification-" + interrupted)
+                    self.assertTrue(reserved.is_dir())
+                    self.assertFalse((reserved / "evidence.json").exists())
+                    cli("run", *run_args, "--challenge", interrupted, expected=2)
                 run = cli("run", *run_args, expected=expected)
                 checked = cli("check", "--evidence", run["evidence"], *options, expected=expected)
                 if index == 0:
+                    altered = parent / "altered.json"
+                    changed = json.loads(Path(run["evidence"]).read_text())
+                    changed["attestation"]["statement"]["receipts"].pop()
+                    altered.write_text(json.dumps(changed))
+                    cli("decide", *scope, *options, "--evidence", altered, expected=2)
+                    cli("decide", *scope, *options, "--candidate", "b"*40, "--evidence", run["evidence"], expected=2)
+                    self.assertFalse((gate / (ticket["challenge"] + ".json")).exists())
                     exported = parent / "export"
                     exported.mkdir()
                     check_args = ["--evidence", run["evidence"], *options]
@@ -118,6 +144,20 @@ class ProtectedRunTests(unittest.TestCase):
                     self.assertEqual(sorted(r.returncode for r in results), [0, 2])
                     self.assertTrue(json.loads(next(r.stdout for r in results if r.returncode == 0))["consumed"])
                     self.assertIn("already exists", next(r.stderr for r in results if r.returncode == 2))
+                decision_args = [*scope, *options, "--evidence", run["evidence"]]
+                if index == 0:
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        attempts = list(pool.map(lambda _: invoke("decide", *decision_args), range(2)))
+                    self.assertEqual(sorted(a.returncode for a in attempts), [0, 2])
+                    decision = json.loads(next(a.stdout for a in attempts if a.returncode == 0))
+                else:
+                    decision = cli("decide", *decision_args, expected=expected)
+                self.assertTrue(decision["consumed"])
+                self.assertEqual(decision["accepted"], expected == 0)
+                self.assertEqual(decision["candidate"], candidate)
+                stored = json.loads((gate / (ticket["challenge"] + ".json")).read_text())
+                self.assertEqual(stored["package"], json.loads(Path(run["evidence"]).read_text()))
+                self.assertEqual(stored["decision"]["verdict"], checked["verdict"])
                 if index == 3:
                     statement = json.loads(Path(run["evidence"]).read_text())["attestation"]["statement"]
                     self.assertEqual(statement["checks"][0]["process"]["outcome"], "output_limit")

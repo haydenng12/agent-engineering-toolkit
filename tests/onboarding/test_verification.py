@@ -60,7 +60,7 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             e.publish(self.directory, bundle)
         for options in ({"planned": {}}, {"policy": {**self.rules, "revision": "v2"}},
-                        {"nonce": "ab"*16}, {"now": 998}, {"now": 1086}):
+                        {"nonce": "ab"*16}, {"now": 998}, {"now": 1086}, {"now": 1000.0}, {"now": "1000"}):
             with self.subTest(options=options), self.assertRaises(res.ContractError):
                 self.check(bundle, **options)
         broken = copy.deepcopy(bundle)
@@ -138,6 +138,8 @@ class EvidenceTests(unittest.TestCase):
                 e.validate_plan(plan, rules)
 
     def test_policy_and_bounded_json(self):
+        for mismatch in ({"stage": "02_verify"}, {"context": digest("context")}):
+            self.assertFalse(e.validator("policy").is_valid({**self.rules, **mismatch}))
         for overrides in ({"version": 1.0}, {"max_age": 1.0}, {"project": "example\n"},
                           {"stage": "02_verify"}, {"context": digest("context")}):
             with self.subTest(overrides=overrides), self.assertRaises(res.ContractError):
@@ -279,3 +281,83 @@ class EvidenceTests(unittest.TestCase):
         with patch.object(v.metadata, "distribution", side_effect=v.metadata.PackageNotFoundError):
             with self.assertRaises(res.ContractError):
                 v.controller()
+
+    def test_issued_decision_scope_freshness_and_race(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+        from aet import verification_gate as gate
+        scope = gate.binding(self.rules, self.plan["baseline"], digest(self.plan))
+        with self.assertRaises(res.ContractError):
+            gate.binding(self.rules, "short", digest(self.plan))
+        with patch("time.time", return_value=994):
+            ticket = gate.issue(self.directory, scope)
+        self.assertFalse(ticket["authorized"])
+        nonce = ticket["challenge"]
+        statement = dict(self.statement, challenge=nonce)
+        package = dict(plan=self.plan, attestation=e.sign(statement, self.key))
+        def decide(binding=scope, challenge=nonce, envelope=package):
+            return gate.decide(self.directory, binding, self.rules, challenge, envelope, self.allowed)
+        path = self.directory / (nonce + ".json")
+        with patch("time.time", return_value=1000):
+            with self.assertRaises(FileNotFoundError):
+                decide(challenge="00"*32)
+            for field, value in (("candidate", "b"*40), ("policy", digest("new")), ("plan", digest("other"))):
+                with self.subTest(field=field), self.assertRaises(res.ContractError):
+                    decide({**scope, field: value})
+            with self.assertRaises(res.ContractError):
+                decide(envelope={**package, "plan": {}})
+            with self.assertRaises(res.ContractError):
+                decide(envelope={**package, "attestation": e.sign(self.statement, self.key)})
+            with patch.object(e, "publish", side_effect=OSError("full")), self.assertRaises(OSError):
+                decide()
+        for clock in (993, 1085):
+            with patch("time.time", return_value=clock), self.assertRaises(res.ContractError):
+                decide()
+        self.assertFalse(path.exists())
+        def attempt(_):
+            try:
+                return decide()
+            except FileExistsError:
+                return None
+        with patch("time.time", return_value=1000), ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(filter(None, pool.map(attempt, range(6))))
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0]["accepted"] and results[0]["consumed"])
+        record = e.load(path)
+        self.assertEqual(digest(record["package"]), results[0]["evidence_sha256"])
+        self.assertEqual({**record["decision"], "consumed": True}, results[0])
+
+    def test_release_requires_committed_inputs_and_records_negative_verdict(self):
+        from unittest.mock import patch
+        from aet import verification_gate as gate
+        with patch("time.time", return_value=995):
+            for case in ("modified", "untracked", "different", "failed", "blocked", "late"):
+                planned = copy.deepcopy(self.plan)
+                if case in ("modified", "untracked"):
+                    planned["working_inputs"]["src/main.py"] = case
+                scope = gate.binding(self.rules, "b"*40 if case == "different" else "a"*40, digest(planned))
+                ticket = gate.issue(self.directory, scope)
+                nonce = ticket["challenge"]
+                statement = copy.deepcopy(self.statement)
+                statement.update(plan=digest(planned), challenge=nonce, finished=995)
+                if case == "late":
+                    statement["started"] = 994
+                if case == "failed":
+                    statement["checks"][0]["stdout_sha256"] = digest("wrong")
+                    statement["verdict"] = "failed"
+                if case == "blocked":
+                    statement["checks"][0]["process"]["closed"] = False
+                    statement["verdict"] = "blocked"
+                package = dict(plan=planned, attestation=e.sign(statement, self.key))
+                args = (self.directory, scope, self.rules, nonce, package, self.allowed)
+                if case in ("failed", "blocked"):
+                    result = gate.decide(*args)
+                    self.assertTrue(result["consumed"])
+                    self.assertFalse(result["accepted"])
+                    self.assertEqual(result["verdict"], case)
+                    with self.assertRaises(FileExistsError):
+                        gate.decide(*args)
+                else:
+                    with self.subTest(case=case), self.assertRaises(res.ContractError):
+                        gate.decide(*args)
+                    self.assertFalse((self.directory / (nonce + ".json")).exists())

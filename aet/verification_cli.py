@@ -5,7 +5,7 @@ import stat
 from tempfile import TemporaryDirectory
 
 from . import project, sandbox, sandbox_policy, verification
-from . import verification_evidence as evidence
+from . import verification_evidence as evidence, verification_gate
 from .environment_contract import digest
 from .harness_contract import require_digest
 from .transactions import fsync_dir
@@ -66,22 +66,27 @@ def publish_stage(target, package, summary):
 def arguments(sub):
     commands = sub.add_parser("verification", help="Protected verification and signed evidence").add_subparsers(
         dest="operation", required=True)
-    for name in ("policy", "plan", "run", "check"):
+    for name in ("policy", "plan", "run", "check", "issue", "decide"):
         p = commands.add_parser(name)
         p.add_argument("--policy", type=Path, required=True)
         if name in ("plan", "run"):
             p.add_argument("--grant", type=Path, required=True)
             p.add_argument("--context", type=Path)
-        if name in ("run", "check"):
+        if name in ("issue", "decide"):
+            p.add_argument("--ledger", type=Path, required=True, help="Existing private relying-party directory")
+            p.add_argument("--candidate", required=True, help="Independently resolved full candidate commit")
+        if name in ("run", "check", "issue", "decide"):
             p.add_argument("--approved-plan", required=True)
+        if name in ("run", "check", "decide"):
             p.add_argument("--challenge", required=True)
             p.add_argument("--allowed-signers", type=Path, required=True)
         if name == "run":
             p.add_argument("--state", type=Path, required=True)
             p.add_argument("--signing-key", type=Path, required=True)
             p.add_argument("--apply", action="store_true", required=True)
-        if name == "check":
+        if name in ("check", "decide"):
             p.add_argument("--evidence", type=Path, required=True)
+        if name == "check":
             p.add_argument("--export-dir", type=Path, help="Publish verified content-addressed evidence to this directory")
             p.add_argument("--stage-dir", type=Path, help="Publish an immutable verified ICM stage handoff under this directory")
             p.add_argument("--consume-in", type=Path, help="Atomically redeem a passing challenge in a private gate ledger")
@@ -97,6 +102,16 @@ def dispatch(root, args):
     rules = verification.policy(evidence.load(trusted_file(root, args.policy)))
     if args.operation == "policy":
         return {"valid": True, "authorized": False, "policy": digest(rules), "suite": digest(rules["checks"])}
+    if args.operation in ("issue", "decide"):
+        scope = verification_gate.binding(rules, args.candidate, args.approved_plan)
+        # Never silently recreate a missing durable ledger on a fresh runner.
+        if not trusted_parent(root, args.ledger).is_dir():
+            raise evidence.VerificationError("Existing private decision ledger required")
+        ledger = private_state(args.ledger)
+        if args.operation == "issue":
+            return verification_gate.issue(ledger, scope)
+        return verification_gate.decide(ledger, scope, rules, args.challenge, evidence.load(args.evidence),
+                                        trusted_file(root, args.allowed_signers))
     if args.operation != "plan":
         expected = require_digest(args.approved_plan)
         nonce = evidence.challenge(args.challenge)

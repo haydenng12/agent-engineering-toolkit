@@ -15,6 +15,13 @@
     "checks"
   ],
   "additionalProperties": false,
+  "dependentSchemas": {
+    "context": {
+      "if": {"properties": {"context": {"type": "null"}}},
+      "then": {"properties": {"stage": {"type": "null"}}},
+      "else": {"properties": {"stage": {"type": "string"}}}
+    }
+  },
   "properties": {
     "version": {
       "const": 1

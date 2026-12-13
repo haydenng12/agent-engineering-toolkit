@@ -51,6 +51,9 @@ jobs:
           sudo runsc install -- --systemd-cgroup=true
           sudo systemctl restart docker
           docker pull "$IMAGE"
+          actual=$(docker image inspect "$IMAGE" --format '{{.Id}}')
+          approved=$(python -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"])' "$GITHUB_WORKSPACE/authority/verification/grant.json")
+          [[ "$actual" == "$approved" ]]
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: ${{ vars.AET_CANDIDATE_REPOSITORY }}
@@ -59,7 +62,7 @@ jobs:
           submodules: false
           lfs: false
           path: candidate
-      - name: Execute and independently check approved policy
+      - name: Execute and inspect approved policy
         env:
           EXPECTED_COMMIT: ${{ inputs.candidate }}
           APPROVAL: ${{ inputs.approved_plan }}
@@ -84,3 +87,5 @@ jobs:
           if [[ -d "$authority/context" ]]; then context=(--context "$authority/context"); fi
           "${ctl[@]}" run "${common[@]}" "${context[@]}" --grant "$authority/grant.json" --apply --state "$RUNNER_TEMP/runs" --signing-key "$key"
           "${ctl[@]}" check "${common[@]}" --evidence "$RUNNER_TEMP/runs/verification-$CHALLENGE/evidence.json"
+          # Integrate authority-owned evidence collection here before deployment.
+          # An ephemeral runner cannot redeem a durable ticket or authorize merge.
