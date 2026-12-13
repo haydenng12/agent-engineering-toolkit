@@ -85,7 +85,22 @@ jobs:
           common=(--policy "$authority/policy.json" --approved-plan "$APPROVAL" --challenge "$CHALLENGE" --allowed-signers "$authority/allowed_signers")
           context=()
           if [[ -d "$authority/context" ]]; then context=(--context "$authority/context"); fi
-          "${ctl[@]}" run "${common[@]}" "${context[@]}" --grant "$authority/grant.json" --apply --state "$RUNNER_TEMP/runs" --signing-key "$key"
-          "${ctl[@]}" check "${common[@]}" --evidence "$RUNNER_TEMP/runs/verification-$CHALLENGE/evidence.json"
-          # Integrate authority-owned evidence collection here before deployment.
-          # An ephemeral runner cannot redeem a durable ticket or authorize merge.
+          [[ -x "$authority/collect" ]] || exit 2
+          state=$(mktemp -d "$RUNNER_TEMP/verification.XXXXXXXX")
+          package="$state/verification-$CHALLENGE/evidence.json"
+          status=0
+          "${ctl[@]}" run "${common[@]}" "${context[@]}" --grant "$authority/grant.json" --apply --state "$state" --signing-key "$key" > "$state/run.json" || status=$?
+          rm -f -- "$key"
+          trap - EXIT
+          [[ "$status" -le 2 && -f "$package" ]] || exit 2
+          checked=0
+          "${ctl[@]}" check "${common[@]}" --evidence "$package" > "$state/check.json" || checked=$?
+          [[ "$checked" == "$status" ]] || exit 2
+          # Exit 2 can mean either an authentic blocked observation or invalid input.
+          jq -e -s --argjson code "$status" --arg plan "$APPROVAL" --arg nonce "$CHALLENGE" '
+            length == 2 and all(.[];
+              .authentic == true and .plan == $plan and .challenge == $nonce and
+              .verdict == ["passed", "failed", "blocked"][$code] and .accepted == ($code == 0))
+          ' "$state/run.json" "$state/check.json" > /dev/null || exit 2
+          "$authority/collect" "$EXPECTED_COMMIT" "$APPROVAL" "$CHALLENGE" < "$package" || exit 2
+          exit "$status"

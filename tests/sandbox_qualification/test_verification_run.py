@@ -15,6 +15,45 @@ from contracts import res
 
 
 class ProtectedRunTests(unittest.TestCase):
+    def exercise_template(self, parent, key, allowed, policy_path, grant_path, candidate, approved, expected, invoke):
+        """Execute the actual handoff step against the installed CLI and a disposable collector."""
+        import shutil
+        import yaml
+        template = Path(__file__).resolve().parents[2] / "docs/examples/verification/protected-workflow.yml"
+        script = yaml.safe_load(template.read_text())["jobs"]["verify"]["steps"][-1]["run"]
+        authority = parent / "authority" / "verification"
+        authority.mkdir(parents=True, exist_ok=True)
+        for path, name in ((policy_path, "policy.json"), (grant_path, "grant.json"), (allowed, "allowed_signers")):
+            shutil.copyfile(path, authority / name)
+        if expected == 0:
+            shutil.copytree(parent / "context", authority / "context")
+        elif (authority / "context").exists():
+            shutil.rmtree(authority / "context")
+        collector = authority / "collect"
+        collector.write_text("""#!/bin/bash
+set -eu
+[[ -z "${SIGNING_KEY+x}" && "$1" == "$EXPECTED_COMMIT" && "$2" == "$APPROVAL" && "$3" == "$CHALLENGE" ]]
+cat > "$RUNNER_TEMP/collected.json"
+""")
+        collector.chmod(0o700)
+        with tempfile.TemporaryDirectory(dir=parent) as temp:
+            ledger = Path(temp) / "decisions"
+            ledger.mkdir(mode=0o700)
+            scope = ["--ledger", ledger, "--candidate", candidate, "--approved-plan", approved]
+            issue = invoke("issue", *scope)
+            self.assertEqual(issue.returncode, 0, issue.stderr)
+            nonce = json.loads(issue.stdout)["challenge"]
+            env = dict(PATH=os.environ["PATH"], GITHUB_WORKSPACE=str(parent), RUNNER_TEMP=temp,
+                       EXPECTED_COMMIT=candidate, APPROVAL=approved, CHALLENGE=nonce,
+                       SIGNING_KEY=key.read_text().strip())
+            result = subprocess.run(["bash", "-c", script], cwd=temp, env=env, timeout=150,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, expected, result.stderr)
+            decision = invoke("decide", *scope, "--challenge", nonce, "--allowed-signers", allowed,
+                              "--evidence", Path(temp) / "collected.json")
+            self.assertEqual(decision.returncode, expected, decision.stderr)
+            self.assertEqual(json.loads(decision.stdout)["verdict"], ["passed", "failed", "blocked"][expected])
+
     def test_black_box_verdicts(self):
         with tempfile.TemporaryDirectory() as temp:
             parent = Path(temp)
@@ -43,6 +82,7 @@ class ProtectedRunTests(unittest.TestCase):
             grant_path = parent / "grant"
             grant_path.write_text(json.dumps(grant))
             policy = {"version": 1, "project": "fixture", "revision": "v1", "criteria": "answer",
+                      "runtime_sha256": "sha256:" + hashlib.sha256(Path("/usr/local/bin/runsc").read_bytes()).hexdigest(),
                       "signer": "test", "max_age": 300, "mode": "quick", "context": None, "stage": None,
                       "checks": [{"id": "answer", "argv": ["/usr/local/bin/python", "-I", "/workspace/app/answer.py"],
                                   "stdout_sha256": "sha256:" + hashlib.sha256(b"42\n").hexdigest()}]}
@@ -99,6 +139,8 @@ class ProtectedRunTests(unittest.TestCase):
                     context_args = ["--context", workspace]
                     spec = cli("plan", "--grant", grant_path, *context_args)
                 approved = spec["plan_sha256"]
+                if index < 3:
+                    self.exercise_template(parent, key, allowed, policy_path, grant_path, candidate, approved, expected, invoke)
                 scope = ["--ledger", gate, "--candidate", candidate]
                 ticket = cli("issue", *scope, "--approved-plan", approved)
                 options = ["--approved-plan", approved, "--challenge", ticket["challenge"], "--allowed-signers", allowed]

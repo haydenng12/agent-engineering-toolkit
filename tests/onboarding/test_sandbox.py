@@ -300,6 +300,20 @@ class SupervisorReceiptTests(ProjectFixture, unittest.TestCase):
                 if state.get("Error"):
                     self.assertTrue(r["startup_error"])
 
+    def test_runtime_mismatch_and_expired_run_deadline_prevent_create(self):
+        from unittest.mock import Mock
+        for options, outcome in (({"run_deadline": time.monotonic() - 1}, "timed_out"),
+                                 ({"expected_runtime_sha256": "sha256:" + "1"*64}, "error")):
+            backend = Mock()
+            backend.info.return_value = {"runtime": "runsc", "runtime_sha256": "sha256:" + "2"*64}
+            backend.cleanup.return_value = True
+            record = sb.execute(self.root, self.state, parse({**grant_dict(), "runtime": "runsc"}),
+                                Role.EXPLORER, ["x"], docker_factory=lambda state: backend, **options)
+            self.assertEqual(record["outcome"], outcome)
+            self.assertTrue(record["cleanup_confirmed"])
+            backend.require.assert_not_called()
+            backend.start.assert_not_called()
+
     def test_cancelled_before_start_and_failed_creation(self):
         from unittest.mock import Mock
         effective=sp.effective(parse(),self.bundle,Role.EXPLORER)

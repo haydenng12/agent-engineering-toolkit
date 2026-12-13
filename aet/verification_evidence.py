@@ -101,7 +101,7 @@ def process(value):
 def validate_plan(planned, rules):
     """Cross-check identities that can be recomputed without candidate access."""
     from .verification import fields
-    fields(planned, "version project policy suite baseline working_inputs source snapshot manifest "
+    fields(planned, "version project policy suite baseline run_seconds working_inputs source snapshot manifest "
                     "grant controller environment provision context")
     for key in ("snapshot", "manifest", "grant", "provision"):
         require_digest(planned[key])
@@ -116,6 +116,7 @@ def validate_plan(planned, rules):
     image = require_digest(images[0].get("image"))
     resources = lock["resources"]
     if (type(planned["version"]) is not int or planned["version"] != 1
+            or type(planned["run_seconds"]) is not int or not 1 <= planned["run_seconds"] <= 2147483647
             or planned["project"] != rules["project"] or planned["policy"] != digest(rules)
             or planned["suite"] != digest(rules["checks"])
             or not isinstance(planned["baseline"], str)
@@ -153,7 +154,7 @@ def validate_plan(planned, rules):
 
 def evaluate(statement, policy, planned):
     from .verification import fields
-    fields(statement, "version plan challenge started finished provision checks receipts" +
+    fields(statement, "version plan challenge started finished run_elapsed_ms provision checks receipts" +
            (" verdict" if "verdict" in statement else ""))
     if type(statement["version"]) is not int or statement["version"] != 1:
         raise VerificationError("Unsupported evidence version")
@@ -172,14 +173,14 @@ def evaluate(statement, policy, planned):
         raise VerificationError("Missing or extra workload receipts")
     seen = set()
     for index, receipt in enumerate(receipts):
-        fields(receipt, "run image runtime snapshot grant lock elapsed_ms")
+        fields(receipt, "run image runtime runtime_sha256 snapshot grant lock elapsed_ms")
         run = receipt["run"]
         if not isinstance(run, str) or not re.fullmatch(r"aet-[a-f0-9]{32}", run) or run in seen:
             raise VerificationError("Invalid or reused workload receipt")
         seen.add(run)
         if type(receipt["elapsed_ms"]) is not int or receipt["elapsed_ms"] < 0:
             raise VerificationError("Invalid observed duration")
-        for field in ("image", "snapshot", "grant", "lock"):
+        for field in ("image", "runtime_sha256", "snapshot", "grant", "lock"):
             if receipt[field] is not None:
                 require_digest(receipt[field])
         if receipt["runtime"] not in (None, "runsc"):
@@ -191,10 +192,21 @@ def evaluate(statement, policy, planned):
         if observation["bound"]:
             lock = planned["environment"]
             required = {"image": lock["images"][0]["image"], "runtime": "runsc", "snapshot": planned["snapshot"],
+                        "runtime_sha256": policy["runtime_sha256"],
                         "grant": lock["grant_sha256"] if index == 0 else planned["grant"],
                         "lock": lock["lock_sha256"] if index == 0 else None}
             if any(receipt[k] != v for k, v in required.items()):
                 raise VerificationError("Observed workload bindings disagree with approved plan")
+        if index < len(receipts) - 1 and (observation["outcome"] == "cancelled" or not observation["closed"]):
+            raise VerificationError("Workload recorded after cancellation or incomplete cleanup")
+    # Each duration is rounded to milliseconds. Epoch timestamps truncate to seconds.
+    elapsed = sum(r["elapsed_ms"] for r in receipts)
+    window = statement["finished"] - statement["started"]
+    total = statement["run_elapsed_ms"]
+    if type(total) is not int or total < 0 or abs(total - window * 1000) > 1000:
+        raise VerificationError("Invalid total verification duration")
+    if elapsed > total + len(receipts):
+        raise VerificationError("Sequential workload durations exceed observation window")
     if provision != "passed":
         if checks:
             raise VerificationError("Checks recorded after failed provisioning")
@@ -210,6 +222,9 @@ def evaluate(statement, policy, planned):
             verdict = "blocked"
         elif verdict != "blocked" and (status == "failed" or observed != definition["stdout_sha256"]):
             verdict = "failed"
+    budget = planned["run_seconds"]
+    if total >= budget * 1000:
+        return "blocked"
     return verdict if len(checks) == len(policy["checks"]) else "blocked"
 
 

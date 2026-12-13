@@ -158,7 +158,7 @@ def plan(root,grant,mode,topology="local",registry=None,*,backend=None):
         raise res.ContractError("Environment plan too large")
     return {**result,"plan_sha256":digest(result),"authorized":False}
 
-def run(root,state,grant,mode,approved_digest,topology="local",registry=None,*,diagnostic_sink=None,backend=None,stream_sink=None):
+def run(root,state,grant,mode,approved_digest,topology="local",registry=None,*,diagnostic_sink=None,backend=None,stream_sink=None,run_deadline=None,expected_runtime_sha256=None):
     from .environment_backend import DockerBackend
     from .environment_contract import observation
     require_digest(approved_digest)
@@ -166,8 +166,12 @@ def run(root,state,grant,mode,approved_digest,topology="local",registry=None,*,d
     spec=plan(root,grant,mode,topology,registry,backend=backend)
     if spec["plan_sha256"]!=approved_digest:
         raise res.ContractError("Environment plan changed or approval mismatch")
-    if stream_sink is None:
-        outcome=backend.execute(root,state,grant,spec,diagnostic_sink)
-    else:
-        outcome=backend.execute(root,state,grant,spec,diagnostic_sink,stream_sink=stream_sink)
+    options = {}
+    if stream_sink is not None:
+        options["stream_sink"] = stream_sink
+    if run_deadline is not None:
+        options["run_deadline"] = run_deadline
+    if expected_runtime_sha256 is not None:
+        options["expected_runtime_sha256"] = expected_runtime_sha256
+    outcome=backend.execute(root,state,grant,spec,diagnostic_sink,**options)
     return observation(spec,outcome)

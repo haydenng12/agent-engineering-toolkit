@@ -15,7 +15,7 @@ from contracts import res
 
 def rules():
     return {"version": 1, "project": "example", "revision": "v1", "criteria": "v1", "signer": "ci",
-            "max_age": 90, "context": None, "stage": None, "mode": "quick",
+            "max_age": 90, "runtime_sha256": digest("runsc"), "context": None, "stage": None, "mode": "quick",
             "checks": [{"id": "answer", "argv": ["/usr/local/bin/python", "-I", "/workspace/main.py"],
                         "stdout_sha256": "sha256:" + hashlib.sha256(b"42\n").hexdigest()}]}
 
@@ -35,15 +35,16 @@ class EvidenceTests(unittest.TestCase):
         spec = dict(image=grant.image, runtime="runsc", topology="local", services=[], steps=[], runtimes=[],
                     manifest_sha256=digest("manifest"), snapshot_sha256=digest(source), grant_sha256=digest(asdict(grant)))
         env = lock(spec, grant, Capabilities("fixture", ("runsc",), ("local",)))
-        self.plan = dict(version=1, project=self.rules["project"], policy=digest(self.rules),
+        self.plan = dict(version=1, run_seconds=60, project=self.rules["project"], policy=digest(self.rules),
                          suite=digest(self.rules["checks"]), baseline="a"*40, source=source,
                          working_inputs={"src/main.py":"unchanged"}, snapshot=digest(source), grant=digest("reader"),
                          manifest=spec["manifest_sha256"], environment=env, provision=digest(spec), context=None,
                          controller={"version":"fixture", "distribution":digest("controller")})
-        rec = {"run": "aet-" + "a"*32, "image": grant.image, "runtime": "runsc", "snapshot": digest(source),
+        rec = {"run": "aet-" + "a"*32, "image": grant.image, "runtime": "runsc",
+               "runtime_sha256": digest("runsc"), "snapshot": digest(source),
                "grant": env["grant_sha256"], "lock": env["lock_sha256"], "elapsed_ms": 50}
         self.nonce = "cd" * 16
-        self.statement = {"version": 1, "started": 995, "finished": 999, "challenge": self.nonce,
+        self.statement = {"version": 1, "started": 995, "finished": 999, "run_elapsed_ms": 4000, "challenge": self.nonce,
                           "plan": digest(self.plan), "receipts": [rec, {**rec, "run": "aet-"+"b"*32,
                           "grant": digest("reader"), "lock": None}], "provision": e.SUCCESS.copy(), "checks": [{
                               "definition": digest(self.rules["checks"][0]), "process": e.SUCCESS.copy(),
@@ -111,7 +112,7 @@ class EvidenceTests(unittest.TestCase):
             e.challenge("a"*33)
 
     def test_plan_consistency_even_when_rehashed(self):
-        for key, value in (("version", True), ("baseline", ""), ("project", "other"),
+        for key, value in (("version", True), ("run_seconds", False), ("run_seconds", 0), ("baseline", ""), ("project", "other"),
                            ("suite", digest([])), ("working_inputs", {}), ("context", {}),
                            ("controller", {"version": "", "distribution": digest("code")})):
             plan = {**self.plan, key: value}
@@ -144,7 +145,7 @@ class EvidenceTests(unittest.TestCase):
                           {"stage": "02_verify"}, {"context": digest("context")}):
             with self.subTest(overrides=overrides), self.assertRaises(res.ContractError):
                 v.policy({**self.rules, **overrides})
-        for field, value in (("version", True), ("project", "*"), ("max_age", 0), ("mode", "all"),
+        for field, value in (("version", True), ("project", "*"), ("max_age", 0), ("runtime_sha256", None), ("mode", "all"),
                              ("context", "x"), ("stage", "verifier"), ("checks", []), ("extra", True)):
             with self.subTest(field=field), self.assertRaises(res.ContractError):
                 v.policy({**self.rules, field: value})
@@ -161,7 +162,8 @@ class EvidenceTests(unittest.TestCase):
     def test_every_binding_and_receipt_is_checked_after_signing(self):
         for index in (0, 1):
             for field, value in (("image", digest("other")), ("snapshot", digest("other")),
-                                 ("runtime", "runc"), ("grant", digest("other")), ("lock", digest("other")),
+                                 ("runtime", "runc"), ("runtime_sha256", digest("other")),
+                                 ("runtime_sha256", None), ("grant", digest("other")), ("lock", digest("other")),
                                  ("run", ""), ("elapsed_ms", -1)):
                 st = copy.deepcopy(self.statement)
                 st["receipts"][index][field] = value
@@ -171,7 +173,7 @@ class EvidenceTests(unittest.TestCase):
         st["receipts"][1]["run"] = st["receipts"][0]["run"]
         with self.assertRaises(res.ContractError):
             self.check(e.sign(st, self.key))
-        for key, val in (("version", 2), ("started", True), ("finished", 1), ("receipts", []), ("receipts", self.statement["receipts"][:1]),
+        for key, val in (("run_elapsed_ms", True), ("run_elapsed_ms", 6000), ("version", 2), ("started", True), ("finished", 1), ("receipts", []), ("receipts", self.statement["receipts"][:1]),
                          ("verdict", "unknown"), ("provision", {})):
             with self.subTest(field=key), self.assertRaises(res.ContractError):
                 self.check(e.sign({**self.statement, key: val}, self.key))
@@ -339,7 +341,7 @@ class EvidenceTests(unittest.TestCase):
                 ticket = gate.issue(self.directory, scope)
                 nonce = ticket["challenge"]
                 statement = copy.deepcopy(self.statement)
-                statement.update(plan=digest(planned), challenge=nonce, finished=995)
+                statement.update(plan=digest(planned), challenge=nonce, finished=995, run_elapsed_ms=100)
                 if case == "late":
                     statement["started"] = 994
                 if case == "failed":
@@ -361,3 +363,57 @@ class EvidenceTests(unittest.TestCase):
                     with self.subTest(case=case), self.assertRaises(res.ContractError):
                         gate.decide(*args)
                     self.assertFalse((self.directory / (nonce + ".json")).exists())
+
+    def test_sequential_receipts_fit_observed_window(self):
+        statement = copy.deepcopy(self.statement)
+        # Each fits a four-second window in isolation, their sum cannot.
+        for rec in statement["receipts"]:
+            rec["elapsed_ms"] = 3000
+        with self.assertRaises(res.ContractError):
+            self.check(e.sign(statement, self.key))
+        statement["receipts"][0]["elapsed_ms"] = 1000
+        self.assertTrue(self.check(e.sign(statement, self.key))["accepted"])
+
+    def test_elapsed_budget_is_independent_of_freshness(self):
+        st = dict(self.statement, started=925, finished=999, run_elapsed_ms=74000)
+        with self.assertRaises(res.ContractError):
+            self.check(e.sign(st, self.key))
+        self.assertFalse(self.check(e.sign(dict(st, verdict="blocked"), self.key))["accepted"])
+
+    def test_probe_sequence_stops_after_cancellation_or_run_deadline(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        rules = copy.deepcopy(self.rules)
+        rules["checks"].append(dict(rules["checks"][0], id="second"))
+        plan = dict(self.plan, policy=digest(rules), suite=digest(rules["checks"]))
+        lock = plan["environment"]
+        def record(letter, outcome="completed"):
+            return dict(name="aet-" + letter*32, state="closed", cleanup_confirmed=True,
+                        outcome=outcome, exit_code=0 if outcome=="completed" else None,
+                        duration_seconds=0, snapshot=plan["snapshot"], grant_sha256=plan["grant"],
+                        backend={"image": lock["images"][0]["image"], "runtime": "runsc", "runtime_sha256": digest("runsc")})
+        provision = dict(record("a"), grant_sha256=lock["grant_sha256"], environment_lock_sha256=lock["lock_sha256"])
+        for case in ("cancelled", "deadline"):
+            with self.subTest(case=case):
+                clock = SimpleNamespace(monotonic=lambda: clock.now, time=lambda: 1000 + clock.now, now=0)
+                def probe(*args, **kwargs):
+                    if case == "deadline":
+                        clock.now = 60
+                    kwargs["stream_sink"]("stdout", b"42\n")
+                    return record("b" if execute.call_count == 1 else "c",
+                                  "cancelled" if case == "cancelled" else "completed")
+                with patch.object(v, "time", clock), patch.object(v.environment, "run", return_value={
+                        "workload": provision, "identity_observed": True}) as env, patch.object(
+                        v.sandbox, "execute", side_effect=probe) as execute:
+                    result = v.execute(None, None, None, rules, plan, self.nonce)
+                self.assertEqual(execute.call_count, 1)
+                self.assertEqual(result["verdict"], "blocked")
+                self.assertEqual(len(result["receipts"]), 2)
+                if case == "cancelled":
+                    extra = copy.deepcopy(result)
+                    extra["checks"].append(dict(result["checks"][0], definition=digest(rules["checks"][1])))
+                    extra["receipts"].append(dict(result["receipts"][-1], run="aet-"+"c"*32))
+                    with self.assertRaisesRegex(res.ContractError, "after cancellation"):
+                        e.evaluate(extra, rules, plan)
+                self.assertEqual(env.call_args.kwargs["run_deadline"], 60)
+                self.assertEqual(execute.call_args.kwargs["run_deadline"], 60)

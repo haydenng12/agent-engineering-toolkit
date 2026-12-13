@@ -27,7 +27,8 @@ def identifier(value):
 
 def policy(value):
     evidence.validate_schema("policy", value)
-    fields(value, "version project revision criteria signer max_age mode context stage checks")
+    fields(value, "version project revision criteria signer max_age mode context stage checks runtime_sha256")
+    require_digest(value["runtime_sha256"])
     if type(value["version"]) is not int or value["version"] != 1:
         raise evidence.VerificationError("Unsupported verification policy")
     for key in ("project", "revision", "criteria", "signer"):
@@ -151,6 +152,7 @@ def plan(root, rules, grant, context):
     elif context is not None:
         raise evidence.VerificationError("Unexpected context package")
     return {"version": 1, "project": rules["project"], "policy": digest(rules), "suite": digest(rules["checks"]),
+            "run_seconds": res.get(bundle, "policy", "budgets")["run_seconds"],
             "baseline": commit, "working_inputs": source_status(root, commit, spec["source"]), "source": spec["source"], "snapshot": spec["snapshot_sha256"],
             "manifest": spec["manifest_sha256"], "grant": digest(asdict(reviewer)), "controller": controller(),
             "environment": spec["environment_lock"], "provision": spec["plan_sha256"], "context": context_info}
@@ -176,13 +178,15 @@ class CanaryDetector:
 def receipt(record):
     backend = record.get("backend", {})
     return {"run": record["name"], "image": backend.get("image"), "runtime": backend.get("runtime"),
+            "runtime_sha256": backend.get("runtime_sha256"),
             "snapshot": record.get("snapshot"), "grant": record.get("grant_sha256"),
             "lock": record.get("environment_lock_sha256"), "elapsed_ms": int(record["duration_seconds"] * 1000)}
 
 
-def observe(record, plan, expected_grant, detector):
+def observe(record, plan, expected_grant, detector, runtime_sha256):
     backend = record.get("backend", {})
-    bound = (backend.get("runtime") == "runsc" and backend.get("image") == plan["environment"]["images"][0]["image"]
+    bound = (backend.get("runtime") == "runsc" and backend.get("runtime_sha256") == runtime_sha256
+             and backend.get("image") == plan["environment"]["images"][0]["image"]
              and record.get("snapshot") == plan["snapshot"] and record.get("grant_sha256") == expected_grant)
     return {"bound": bound, "closed": record.get("state") == "closed" and record.get("cleanup_confirmed") is True,
             "outcome": record["outcome"], "exit": record.get("exit_code"), "startup_error": bool(record.get("startup_error")),
@@ -191,26 +195,34 @@ def observe(record, plan, expected_grant, detector):
 
 def execute(root, state, grant, rules, planned, nonce):
     started = int(time.time())
+    start_tick = time.monotonic()
+    deadline = start_tick + planned["run_seconds"]
     detector = CanaryDetector()
-    result = environment.run(root, state, grant, rules["mode"], planned["provision"], stream_sink=detector.observe)
-    provision = observe(result["workload"], planned, planned["environment"]["grant_sha256"], detector)
+    result = environment.run(root, state, grant, rules["mode"], planned["provision"], stream_sink=detector.observe,
+                             run_deadline=deadline, expected_runtime_sha256=rules["runtime_sha256"])
+    provision = observe(result["workload"], planned, planned["environment"]["grant_sha256"], detector, rules["runtime_sha256"])
     provision["bound"] &= result["identity_observed"] is True
     checks = []
     receipts = [receipt(result["workload"])]
     if provision == evidence.SUCCESS:
         for check in rules["checks"]:
+            if time.monotonic() >= deadline:
+                break
             detector = CanaryDetector()
             record = sandbox.execute(root, state, grant, Role.REVIEWER, check["argv"],
                                      expected_manifest=planned["manifest"], expected_grant=planned["grant"],
-                                     expected_snapshot=planned["snapshot"], stream_sink=detector.observe)
-            observation = observe(record, planned, planned["grant"], detector)
+                                     expected_snapshot=planned["snapshot"], stream_sink=detector.observe,
+                                     run_deadline=deadline, expected_runtime_sha256=rules["runtime_sha256"])
+            observation = observe(record, planned, planned["grant"], detector, rules["runtime_sha256"])
             receipts.append(receipt(record))
             checks.append({"definition": digest(check), "process": observation,
                            "stdout_sha256": "sha256:" + detector.stdout.hexdigest()})
-            if not observation["closed"]:
+            if not observation["closed"] or observation["outcome"] == "cancelled":
                 break
+    # Include cleanup and scheduling overhead without rewriting workload outcomes.
+    elapsed_ms = int((time.monotonic() - start_tick) * 1000)
     statement = {"version": 1, "plan": digest(planned), "challenge": nonce, "started": started,
-                 "finished": int(time.time()), "provision": provision, "checks": checks, "receipts": receipts}
+                 "finished": int(time.time()), "run_elapsed_ms": elapsed_ms, "provision": provision, "checks": checks, "receipts": receipts}
     statement["verdict"] = evidence.evaluate(statement, rules, planned)
     evidence.validate_schema("statement", statement)
     return statement

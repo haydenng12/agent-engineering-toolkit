@@ -24,14 +24,25 @@ Before signing, the controller recomputes the plan to detect changes to HEAD, se
 
 The offline checker validates the policy and cross-checks the source list, snapshot, environment lock, workload image, provisioning grant, suite and context against the approved plan. It cannot independently reconstruct the source bytes or decide which commit should merge. The relying party must bind approval to the current merge candidate. Challenges encode 16 to 32 whole bytes in lowercase hexadecimal. Keep state, handoff and redemption directories under trusted ancestry to prevent replacement of replay records.
 
+### Runtime and time budgets
+
+The authority pins `runtime_sha256` to the SHA-256 of the reviewed **runsc executable**. The workflow also verifies the download archive separately. Before creating each protected workload the controller hashes the regular file identified by the local Docker daemon's absolute runsc path. The receipt includes that observed digest. A missing or different build cannot yield a bound pass. This depends on a trusted daemon, stable host files and qualified runtime configuration. The digest alone cannot attest runtime arguments or kernel enforcement.
+
+The approved plan carries the confirmed RES `run_seconds` limit. A single monotonic deadline covers provisioning and all probes, including setup and time spent between workloads. Each sandbox enforces the earlier of that deadline and its own command cap. Cancellation and incomplete cleanup stop further probes. Cleanup retains its separate safety allowance even after expiry. Reaching the overall cap, including time spent cleaning up, blocks acceptance. Signing and offline inspection remain subject to the separate freshness rule.
+
+The signed `run_elapsed_ms` covers the entire execution interval. The checker permits up to one second of difference from the integer wall-clock interval and up to one millisecond of rounding per sequential workload when summing receipt durations. It rejects inconsistent observations and checks the approved overall budget independently of freshness.
+
+**Pre-release migration.** Earlier draft v1 policies, plans and statements without these fields cannot qualify. Obtain the approved runtime digest from the authority, regenerate the plan, renew its approval and issue a new challenge. Never edit previously signed evidence.
+
 ## Example
 
-For a program that must print the bytes 42 followed by LF, create this file in the protected authority directory. Calculate the expected digest from the independently specified response.
+For a program that must print the bytes 42 followed by LF, create this file in the protected authority directory. Calculate the expected digest from the independently specified response. Set APPROVED_RUNSC_BINARY_SHA256 to the 64 lowercase hexadecimal digits from the trusted build record.
 
 ~~~sh
 expected=$(printf '42\n' | sha256sum | cut -d' ' -f1)
 cat > policy.json <<EOF
 {"version":1,"project":"answer","revision":"v1","criteria":"answer-v1","signer":"release",
+ "runtime_sha256":"sha256:$APPROVED_RUNSC_BINARY_SHA256",
  "max_age":300,"mode":"quick","context":null,"stage":null,
  "checks":[{"id":"answer","argv":["/usr/local/bin/python","-I","/workspace/app/answer.py"],
  "stdout_sha256":"sha256:$expected"}]}
@@ -113,7 +124,11 @@ State is private to the controller. An exclusive challenge directory reserves a 
 
 Candidate-branch CI exercises the installed package, real signing, sandbox and known candidates with disposable keys. It has no release authority. The [protected workflow template](../examples/verification/protected-workflow.yml) belongs in a separately administered authority repository. It requires a protected default branch and a protected environment named protected-verification. Install policy.json, grant.json and allowed_signers under verification/ in that repository. For confidential policies use an appropriately protected private authority and separately approved runner budget. The supplied public-repository-only example is intended for nonconfidential inputs.
 
-Configure environment variables AET_CONTROLLER_COMMIT, AET_CANDIDATE_REPOSITORY, AET_IMAGE_BY_DIGEST and AET_RUNSC_SHA256, plus the protected environment secret AET_TESTED_CONTROLLER_KEY. Independently verify the controller revision, OCI digest, local image ID in the grant and gVisor archive checksum. Restrict environment deployments to the trusted branch, require independent reviewers and prevent self-review. Dispatch with an exact candidate commit, independently approved plan and externally issued challenge. The template isolates candidate execution in the sandbox and checks the published result. Its ephemeral runner does not retain the package or publish a merge status. Before deployment, integrate authenticated collection with the separate relying party described above. A durable relying party must collect evidence and make a snapshot-bound decision before merge. Configure its required status source and deny bypass to candidate writers. Pin the required check to the independent GitHub App ID. Require an up-to-date base, dismiss stale reviews, enforce review by someone other than the last pusher, and restrict administrative bypass, force pushes and deletion. Re-resolve the PR head and base before publishing. Invalidate the result on either change or expiration. A candidate-editable workflow with the same job name provides no such protection.
+Configure environment variables AET_CONTROLLER_COMMIT, AET_CANDIDATE_REPOSITORY, AET_IMAGE_BY_DIGEST and AET_RUNSC_SHA256, plus the protected environment secret AET_TESTED_CONTROLLER_KEY. Independently verify the controller revision, OCI digest, local image ID in the grant and gVisor archive checksum. Restrict environment deployments to the trusted branch. Enforce independent review through the authority and prevent self-review. Preserve any required GitHub environment reviewers. Dispatch with an exact candidate commit, independently approved plan and externally issued challenge. The template checks the published result before collecting it.
+
+Install an authority-owned executable at `verification/collect`. It receives candidate commit, approved plan digest and challenge as three arguments, and the full signed package on stdin. It must authenticate its transport to the separate relying party and exit zero only after durable acknowledgment. The key file is removed before collection. The workflow collects authentic passed, failed and blocked packages and preserves their exit codes. A missing collector, invalid package, inconsistent status or failed delivery fails the job. The supplied fixture collector writes to a temporary directory only. No production destination or credentials ship with AET.
+
+Only the independent publisher can issue a required merge status. Use the [target protection example](../examples/verification/target-protection.md) for the toolkit's Phase 1E PR. Enforce the [review procedure](agent-review.md) separately from candidate jobs. Re-resolve the PR head and base before publishing. Invalidate the result on either change or expiration. Require fresh authorization at merge time because an old GitHub success does not expire with an AET ticket. Preserve stricter human review rules wherever policy requires them.
 
 ## Qualification and scope
 

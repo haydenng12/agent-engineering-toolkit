@@ -129,7 +129,8 @@ class ControllerTests(unittest.TestCase):
         def workload(root,state,grant,role,argv,**kwargs):
             rec={"name":"aet-"+uuid.uuid4().hex,"outcome":"completed","cleanup_confirmed":True,"state":"closed",
                  "exit_code":0,"snapshot":kwargs["expected_snapshot"],"grant_sha256":kwargs["expected_grant"],
-                 "duration_seconds":0.1,"backend":{"image":grant.image,"runtime":"runsc"}}
+                 "duration_seconds":0,"backend":{"image":grant.image,"runtime":"runsc",
+                 "runtime_sha256":kwargs["expected_runtime_sha256"]}}
             if "environment_lock" in kwargs:
                 rec["environment_lock_sha256"]=kwargs["environment_lock"]["lock_sha256"]
             else:
