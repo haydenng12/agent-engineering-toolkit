@@ -75,9 +75,12 @@ async def local_call(route,text,deadline):
             require_text(obj["text"],"service response",route.max_bytes)
             return obj
         finally:conn.close()
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise ContractError("Service deadline exceeded")
     try:
-        return await asyncio.wait_for(asyncio.to_thread(call),max(0.001,deadline-time.monotonic()))
-    except (OSError,ValueError,TimeoutError,http.client.HTTPException) as exc:
+        return await asyncio.wait_for(asyncio.to_thread(call), remaining)
+    except (OSError, ValueError, asyncio.TimeoutError, http.client.HTTPException) as exc:
         raise ContractError("Service call failed or timed out") from exc
 
 class Broker:

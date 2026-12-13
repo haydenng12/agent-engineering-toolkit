@@ -112,7 +112,13 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
             for name in ("invalid","wrong","empty","redirect","type","missing","large","short","chunk"):
                 with self.assertRaises(res.ContractError):
                     await br.local_call(replace(route,endpoint=f"http://127.0.0.1:{server.server_port}/{name}"),"hello",time.monotonic()+3)
-            with self.assertRaises(res.ContractError):await br.local_call(route,"hello",time.monotonic()-1)
+            with patch("asyncio.to_thread") as worker:
+                with self.assertRaises(res.ContractError):
+                    await br.local_call(route, "hello", time.monotonic()-1)
+                worker.assert_not_called()
+            with patch("asyncio.to_thread", side_effect=asyncio.TimeoutError):
+                with self.assertRaisesRegex(res.ContractError, "timed out"):
+                    await br.local_call(route, "hello", time.monotonic()+3)
         finally:server.shutdown();server.server_close();thread.join(timeout=5)
 
     async def test_aggregate_reservation_and_session_binding(self):
