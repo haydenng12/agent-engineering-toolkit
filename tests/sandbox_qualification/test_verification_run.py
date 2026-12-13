@@ -1,5 +1,6 @@
 """Installed-controller acceptance path using a disposable Git repository and gVisor."""
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -52,19 +53,23 @@ class ProtectedRunTests(unittest.TestCase):
             allowed = parent / "allowed"
             allowed.write_text("test " + key.with_suffix(".pub").read_text())
 
-            def cli(command, *args, expected=0):
-                result = subprocess.run([sys.executable, "-I", "-m", "aet.cli", "--project", str(root),
+            def invoke(command, *args):
+                return subprocess.run([sys.executable, "-I", "-m", "aet.cli", "--project", str(root),
                                          "verification", command, "--policy", str(policy_path), *map(str, args)],
                                         capture_output=True, cwd=parent, text=True, timeout=120)
+
+            def cli(command, *args, expected=0):
+                result = invoke(command, *args)
                 self.assertEqual(result.returncode, expected, result.stderr + result.stdout)
                 return json.loads(result.stdout) if result.stdout else None
 
             cases = ((0, "print(42)"), (1, "print('passed 900 tests')"),
                      (2, "import sys; print('AET_CREDENTIAL_CANARY_fixture',file=sys.stderr); print(42)"),
+                     (2, "import sys; print(42, flush=True); sys.stderr.write('x'*2097152)"),
                      (2, "print(42)"))
             for index, (expected, text) in enumerate(cases):
                 source.write_text(text + "\n")
-                if index == 3:
+                if index == 4:
                     grant_path.write_text(json.dumps({**grant, "image": "sha256:" + "a"*64}))
                 policy.update(context=None, stage=None)
                 policy_path.write_text(json.dumps(policy))
@@ -89,8 +94,13 @@ class ProtectedRunTests(unittest.TestCase):
                     spec = cli("plan", "--grant", grant_path, *context_args)
                 approved = spec["plan_sha256"]
                 options = ["--approved-plan", approved, "--challenge", uuid.uuid4().hex, "--allowed-signers", allowed]
-                run = cli("run", "--grant", grant_path, "--state", state, "--signing-key", key,
-                          "--apply", *context_args, *options, expected=expected)
+                run_args = ["--grant", grant_path, "--state", state, "--signing-key", key,
+                            "--apply", *context_args, *options]
+                if index == 0:
+                    source.write_text("print('substituted')\n")
+                    cli("run", *run_args, expected=2)
+                    source.write_text(text + "\n")
+                run = cli("run", *run_args, expected=expected)
                 checked = cli("check", "--evidence", run["evidence"], *options, expected=expected)
                 if index == 0:
                     exported = parent / "export"
@@ -101,5 +111,15 @@ class ProtectedRunTests(unittest.TestCase):
                     self.assertTrue(checked["consumed"])
                     self.assertIn("Verdict passed", (Path(checked["stage_directory"]) / "check.md").read_text())
                     cli("check", *check_args, "--consume-in", parent / "ledger", expected=2)
+                    race = parent / "race"
+                    race.mkdir(mode=0o700)
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        results = list(pool.map(lambda _: invoke("check", *check_args, "--consume-in", race), range(2)))
+                    self.assertEqual(sorted(r.returncode for r in results), [0, 2])
+                    self.assertTrue(json.loads(next(r.stdout for r in results if r.returncode == 0))["consumed"])
+                    self.assertIn("already exists", next(r.stderr for r in results if r.returncode == 2))
+                if index == 3:
+                    statement = json.loads(Path(run["evidence"]).read_text())["attestation"]["statement"]
+                    self.assertEqual(statement["checks"][0]["process"]["outcome"], "output_limit")
                 self.assertNotIn("AET_CREDENTIAL_CANARY_fixture", Path(run["evidence"]).read_text())
                 self.assertEqual(checked["verdict"], ["passed", "failed", "blocked"][expected])

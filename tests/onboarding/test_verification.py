@@ -7,7 +7,9 @@ import tempfile
 import unittest
 
 from aet import verification as v, verification_evidence as e
-from aet.environment_contract import digest
+from dataclasses import asdict
+from aet.environment_contract import Capabilities, digest, lock
+from test_sandbox import grant_dict, parse
 from contracts import res
 
 
@@ -28,11 +30,18 @@ class EvidenceTests(unittest.TestCase):
         self.allowed = self.directory / "signers"
         self.allowed.write_text("ci " + self.key.with_suffix(".pub").read_text())
         self.rules = v.policy(rules())
-        self.plan = {"policy": digest(self.rules), "snapshot": digest("source"), "grant": digest("reader"),
-                     "environment": {"images": [{"image": digest("image")}], "grant_sha256": digest("writer"),
-                                     "lock_sha256": digest("lock")}}
-        rec = {"run": "aet-" + "a"*32, "image": digest("image"), "runtime": "runsc", "snapshot": digest("source"),
-               "grant": digest("writer"), "lock": digest("lock"), "elapsed_ms": 50}
+        grant = parse({**grant_dict(), "runtime": "runsc", "files": ["src/main.py"]})
+        source = [{"path": "src/main.py", "size": 1, "mode": 0o444, "sha256": hashlib.sha256(b"x").hexdigest()}]
+        spec = dict(image=grant.image, runtime="runsc", topology="local", services=[], steps=[], runtimes=[],
+                    manifest_sha256=digest("manifest"), snapshot_sha256=digest(source), grant_sha256=digest(asdict(grant)))
+        env = lock(spec, grant, Capabilities("fixture", ("runsc",), ("local",)))
+        self.plan = dict(version=1, project=self.rules["project"], policy=digest(self.rules),
+                         suite=digest(self.rules["checks"]), baseline="a"*40, source=source,
+                         working_inputs={"src/main.py":"unchanged"}, snapshot=digest(source), grant=digest("reader"),
+                         manifest=spec["manifest_sha256"], environment=env, provision=digest(spec), context=None,
+                         controller={"version":"fixture", "distribution":digest("controller")})
+        rec = {"run": "aet-" + "a"*32, "image": grant.image, "runtime": "runsc", "snapshot": digest(source),
+               "grant": env["grant_sha256"], "lock": env["lock_sha256"], "elapsed_ms": 50}
         self.nonce = "cd" * 16
         self.statement = {"version": 1, "started": 995, "finished": 999, "challenge": self.nonce,
                           "plan": digest(self.plan), "receipts": [rec, {**rec, "run": "aet-"+"b"*32,
@@ -84,6 +93,49 @@ class EvidenceTests(unittest.TestCase):
         self.statement["receipts"].pop()
         self.statement.update(provision={**e.SUCCESS, "bound": False}, checks=[], verdict="blocked")
         self.assertEqual(self.check(e.sign(self.statement, self.key))["verdict"], "blocked")
+
+    def test_signed_missing_bindings_and_empty_policy_cannot_pass(self):
+        plan = {**self.plan, "snapshot": None}
+        st = copy.deepcopy(self.statement)
+        st["plan"] = digest(plan)
+        for receipt in st["receipts"]:
+            receipt["snapshot"] = None
+        with self.subTest("null snapshot"), self.assertRaises(res.ContractError):
+            self.check(e.sign(st, self.key), planned=plan)
+        policy = {**self.rules, "checks": []}
+        plan = {**self.plan, "policy": digest(policy), "suite": digest([])}
+        st = {**self.statement, "plan": digest(plan), "checks": [], "receipts": self.statement["receipts"][:1]}
+        with self.subTest("empty suite"), self.assertRaises(res.ContractError):
+            self.check(e.sign(st, self.key), planned=plan, policy=policy)
+        with self.assertRaises(res.ContractError):
+            e.challenge("a"*33)
+
+    def test_plan_consistency_even_when_rehashed(self):
+        for key, value in (("version", True), ("baseline", ""), ("project", "other"),
+                           ("suite", digest([])), ("working_inputs", {}), ("context", {}),
+                           ("controller", {"version": "", "distribution": digest("code")})):
+            plan = {**self.plan, key: value}
+            with self.subTest(key=key), self.assertRaises(res.ContractError):
+                self.check(e.sign({**self.statement, "plan": digest(plan)}, self.key), planned=plan)
+        for change in ("images", "source", "files", "context"):
+            plan = copy.deepcopy(self.plan)
+            rules = dict(self.rules)
+            env = plan["environment"]
+            if change == "images":
+                env["images"] = []
+            elif change == "source":
+                plan["source"][0]["mode"] = 0o777
+                env["snapshot_sha256"] = plan["snapshot"] = digest(plan["source"])
+            elif change == "files":
+                env["resources"]["files"] = []
+                env["grant_sha256"] = digest(env["resources"])
+            else:
+                rules.update(context=digest("context"), stage="02_verify")
+                plan["policy"] = digest(rules)
+            del env["lock_sha256"]
+            env["lock_sha256"] = digest(env)
+            with self.subTest(change=change), self.assertRaises(res.ContractError):
+                e.validate_plan(plan, rules)
 
     def test_policy_and_bounded_json(self):
         for field, value in (("version", True), ("project", "*"), ("max_age", 0), ("mode", "all"),

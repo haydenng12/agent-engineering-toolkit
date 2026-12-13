@@ -11,8 +11,21 @@ from .harness_contract import require_digest
 from .transactions import fsync_dir
 
 
-def trusted_file(root, path, private=False):
+def trusted_parent(root, path):
     path = sandbox_policy.external_path(path, root)
+    if os.name == "posix":
+        for parent in reversed(path.parents):
+            if not parent.exists():
+                continue
+            info = parent.stat()
+            sticky_tmp = info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
+            if info.st_uid not in (0, os.getuid()) or (info.st_mode & 0o022 and not sticky_tmp):
+                raise evidence.VerificationError("Unsafe operator directory ancestry")
+    return path
+
+
+def trusted_file(root, path, private=False):
+    path = trusted_parent(root, path)
     info = path.stat()
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise evidence.VerificationError("Operator input must be a regular file with a single hard link")
@@ -20,11 +33,6 @@ def trusted_file(root, path, private=False):
         owners = (0, os.getuid())
         if info.st_uid not in owners or info.st_mode & (0o077 if private else 0o022):
             raise evidence.VerificationError("Unsafe operator file permissions")
-        for parent in path.parents:
-            parent_info = parent.stat()
-            sticky_tmp = parent_info.st_uid == 0 and bool(parent_info.st_mode & stat.S_ISVTX)
-            if parent_info.st_uid not in owners or (parent_info.st_mode & 0o022 and not sticky_tmp):
-                raise evidence.VerificationError("Unsafe operator directory ancestry")
     return path
 
 
@@ -55,8 +63,9 @@ def arguments(sub):
 def dispatch(root, args):
     root = project.root_path(root)
 
-    def external(path):
-        return sandbox_policy.external_path(path, root)
+    def private_state(path):
+        directory = sandbox.init_state(root, trusted_parent(root, path))
+        return trusted_parent(root, directory)
 
     rules = verification.policy(evidence.load(trusted_file(root, args.policy)))
     if args.operation == "policy":
@@ -78,7 +87,7 @@ def dispatch(root, args):
         identity = digest(package)
         result.update(evidence_sha256=identity, project=rules["project"], verifier_stage=rules["stage"])
         if args.export_dir:
-            directory = external(args.export_dir)
+            directory = sandbox_policy.external_path(args.export_dir, root)
             filename = "sha256-" + identity[7:] + ".json"
             try:
                 evidence.publish(directory, package, filename)
@@ -89,7 +98,7 @@ def dispatch(root, args):
         if args.stage_dir:
             if rules["stage"] is None:
                 raise evidence.VerificationError("Verified ICM summary requires a context-bound verifier stage")
-            store = sandbox.init_state(root, args.stage_dir)
+            store = private_state(args.stage_dir)
             target = store / (rules["stage"] + "-" + identity[7:])
             # Publish the pair together. Consumers must still check the envelope
             # with their own approved plan, challenge, clock and signer trust.
@@ -107,7 +116,7 @@ def dispatch(root, args):
                 fsync_dir(store)
             result["stage_directory"] = str(target)
         if args.consume_in and result["accepted"]:
-            ledger = sandbox.init_state(root, args.consume_in)
+            ledger = private_state(args.consume_in)
             evidence.publish(ledger, {"challenge": nonce, "evidence": identity}, nonce + ".json")
             result["consumed"] = True
         return result
@@ -118,11 +127,13 @@ def dispatch(root, args):
     if digest(planned) != expected:
         raise evidence.VerificationError("Plan differs from operator approval")
     key = trusted_file(root, args.signing_key, private=True)
-    state = sandbox.init_state(root, args.state)
+    state = private_state(args.state)
     directory = state / ("verification-" + nonce)
     directory.mkdir(mode=0o700)
     fsync_dir(state)
     statement = verification.execute(root, state, grant, rules, planned, nonce)
+    if digest(verification.plan(root, rules, grant, args.context)) != expected:
+        raise evidence.VerificationError("Approved inputs changed during execution")
     package = {"plan": planned, "attestation": evidence.sign(statement, key)}
     check(package)
     evidence.publish(directory, package)

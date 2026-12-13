@@ -14,8 +14,8 @@ import time
 from jsonschema import Draft202012Validator
 
 from contracts import res
-from . import project
-from .environment_contract import digest
+from . import project, sandbox_policy
+from .environment_contract import digest, validate_lock
 from .harness_contract import require_digest
 from .transactions import fsync_dir
 
@@ -74,7 +74,7 @@ def invalid(_):
 
 
 def challenge(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32,64}", value):
+    if not isinstance(value, str) or not re.fullmatch(r"(?:[0-9a-f]{2}){16,32}", value):
         raise VerificationError("Expected a fresh operator challenge of 16 to 32 bytes in hex")
     return value
 
@@ -98,13 +98,68 @@ def process(value):
     return {"completed": "passed", "failed": "failed"}.get(status, "blocked")
 
 
+def validate_plan(planned, rules):
+    """Cross-check identities that can be recomputed without candidate access."""
+    from .verification import fields
+    fields(planned, "version project policy suite baseline working_inputs source snapshot manifest "
+                    "grant controller environment provision context")
+    for key in ("snapshot", "manifest", "grant", "provision"):
+        require_digest(planned[key])
+    fields(planned["controller"], "version distribution")
+    require_digest(planned["controller"]["distribution"])
+    if not isinstance(planned["controller"]["version"], str) or not planned["controller"]["version"]:
+        raise VerificationError("Missing controller version")
+    lock = validate_lock(planned["environment"])
+    images = lock["images"]
+    if not isinstance(images, list) or not images or not isinstance(images[0], dict):
+        raise VerificationError("Missing workload image")
+    image = require_digest(images[0].get("image"))
+    resources = lock["resources"]
+    if (type(planned["version"]) is not int or planned["version"] != 1
+            or planned["project"] != rules["project"] or planned["policy"] != digest(rules)
+            or planned["suite"] != digest(rules["checks"])
+            or not isinstance(planned["baseline"], str)
+            or not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", planned["baseline"])
+            or not isinstance(planned["source"], list) or digest(planned["source"]) != planned["snapshot"]
+            or lock["snapshot_sha256"] != planned["snapshot"] or lock["manifest_sha256"] != planned["manifest"]
+            or not isinstance(resources, dict) or digest(resources) != lock["grant_sha256"]
+            or resources.get("image") != image or resources.get("runtime") != "runsc"
+            or not isinstance(lock["requirements"], dict) or lock["requirements"].get("runtime") != "runsc"
+            or images[0].get("service") != "workload"):
+        raise VerificationError("Inconsistent approved plan")
+    files = resources.get("files")
+    if not isinstance(files, (list, tuple)) or not files:
+        raise VerificationError("Missing approved source files")
+    paths = sorted(sandbox_policy.paths(list(files), sandbox_policy.MAX_FILES))
+    inputs = planned["working_inputs"]
+    if (not isinstance(inputs, dict) or set(inputs) != set(paths) or len(planned["source"]) != len(paths)
+            or any(s not in ("unchanged", "modified", "untracked") for s in inputs.values())):
+        raise VerificationError("Inconsistent source selection")
+    for path, item in zip(paths, planned["source"]):
+        fields(item, "path size mode sha256")
+        if (item["path"] != path or not path.isascii() or type(item["size"]) is not int
+                or not 0 <= item["size"] <= sandbox_policy.MAX_FILE
+                or type(item["mode"]) is not int or item["mode"] not in (0o444, 0o555)
+                or not isinstance(item["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", item["sha256"])):
+            raise VerificationError("Invalid source identity")
+    context = planned["context"]
+    if rules["context"] is None:
+        if context is not None:
+            raise VerificationError("Unexpected plan context")
+    elif (not isinstance(context, dict) or context.get("context_sha256") != rules["context"]
+          or context.get("verifier_stage") != rules["stage"]):
+        raise VerificationError("Plan context differs from policy")
+
+
 def evaluate(statement, policy, planned):
     from .verification import fields
     fields(statement, "version plan challenge started finished provision checks receipts" +
            (" verdict" if "verdict" in statement else ""))
     if type(statement["version"]) is not int or statement["version"] != 1:
         raise VerificationError("Unsupported evidence version")
-    require_digest(statement["plan"])
+    validate_plan(planned, policy)
+    if statement["plan"] != digest(planned):
+        raise VerificationError("Statement plan mismatch")
     challenge(statement["challenge"])
     if any(type(statement[k]) is not int for k in ("started", "finished")) or not 0 <= statement["started"] <= statement["finished"]:
         raise VerificationError("Invalid evidence timestamps")
@@ -182,7 +237,8 @@ def sign(statement, key):
 
 
 def verify(bundle, planned, policy, nonce, signers, now=None):
-    from .verification import fields
+    from .verification import fields, policy as validate_policy
+    validate_policy(policy)
     fields(bundle, "statement signature")
     statement, signature = bundle["statement"], bundle["signature"]
     if not isinstance(signature, str) or not signature.isascii() or not 1 <= len(signature) <= 16384:

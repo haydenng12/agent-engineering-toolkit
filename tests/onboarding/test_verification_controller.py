@@ -143,6 +143,22 @@ class ControllerTests(unittest.TestCase):
         self.invoke("check",*check,"--consume-in",self.parent/"ledger",expected=2)
         Path(summary["export"]).write_text("{}")
         self.invoke("check",*check,expected=2)
+        interrupted = uuid.uuid4().hex
+        with patch.object(e, "sign", side_effect=OSError("interrupted")):
+            self.invoke("run", *runopts, *options, "--challenge", interrupted, expected=2)
+        reserved = self.parent / "state" / ("verification-" + interrupted)
+        self.assertTrue(reserved.is_dir())
+        self.assertFalse((reserved / "evidence.json").exists())
+        self.invoke("run", *runopts, *options, "--challenge", interrupted, expected=2)
+
+        def moved_head(*args, **kwargs):
+            record = workload(*args, **kwargs)
+            self.commit = "b"*40
+            return record
+        execute.side_effect = moved_head
+        with patch.object(e, "sign") as signer:
+            self.invoke("run", *runopts, *options, "--challenge", uuid.uuid4().hex, expected=2)
+            signer.assert_not_called()
         self.source.write_bytes(b"changed")
         self.invoke("plan","--grant",self.grant,"--context",context_dir,expected=2)
 
@@ -152,6 +168,11 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaises(res.ContractError):
             vc.trusted_file(self.root,self.parent)
         if os.name=="posix":
+            shared = self.parent / "shared"
+            shared.mkdir()
+            shared.chmod(0o777)
+            with self.assertRaises(res.ContractError):
+                vc.trusted_parent(self.root, shared / "ledger")
             self.policy.chmod(0o666)
             with self.assertRaises(res.ContractError):
                 vc.trusted_file(self.root,self.policy)

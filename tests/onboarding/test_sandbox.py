@@ -33,7 +33,7 @@ def inspect_fixture(grant,snapshot,interactive=False):
             "PidsLimit":grant.pids,"ShmSize":4*sp.MIB,"LogConfig":{"Type":"none"},"RestartPolicy":{"Name":"no"},
             "Init":True,"Tmpfs":{path:opts for path in ["/tmp",*("/workspace/"+w for w in grant.writable)]}},
             "Mounts":[{"Type":"bind","Destination":dest,"RW":False,"Source":str(snapshot),"Propagation":"rprivate"}
-                      for dest in ("/input","/workspace")],"State":{"Running":False,"ExitCode":0,"OOMKilled":False}}
+                      for dest in ("/input","/workspace")],"State":{"Status":"exited","Error":"","Running":False,"ExitCode":0,"OOMKilled":False}}
 
 class ProjectFixture:
     def setUp(self):
@@ -276,25 +276,28 @@ class SupervisorReceiptTests(ProjectFixture, unittest.TestCase):
         for state, expected in (({"Running":True},"error"), ({"Running":False,"ExitCode":"0"},"error"),
                                 ({"Running":False,"ExitCode":1},"failed"),
                                 ({"Running":False,"ExitCode":137,"OOMKilled":True},"oom"),
-                                ({"Running":False,"ExitCode":0,"Error":"synthetic"},"completed")):
+                                ({"Error":"synthetic"},"error"), ({"Status":"created"},"error"),
+                                ({"OOMKilled":None},"error"), ({"Error":None},"error"),
+                                ({},"error")):
             with self.subTest(state=state):
                 backend=Mock()
                 effective=sp.effective(parse(),self.bundle,Role.EXPLORER)
                 def inspect(name,timeout):
                     result=inspect_fixture(effective,self.state/name/"source")
-                    result["State"]=state
+                    result["State"].update(state)
                     return result
                 backend.inspect.side_effect=inspect
                 backend.info.return_value={"image":effective.image,"runtime":effective.runtime}
                 backend.cleanup.return_value=True
                 backend.start.return_value.poll.return_value=0
+                backend.start.return_value.wait.return_value=0 if state else 1
                 with patch.object(sb,"drain",return_value=("exited",0)):
                     r=sb.execute(self.root,self.state,parse(),Role.EXPLORER,["python"],
                                  docker_factory=lambda state:backend)
                 self.assertEqual(r["outcome"],expected)
                 self.assertTrue(r["cleanup_confirmed"])
                 self.assertEqual(receipt(r)["image"],effective.image)
-                if "Error" in state:
+                if state.get("Error"):
                     self.assertTrue(r["startup_error"])
 
     def test_cancelled_before_start_and_failed_creation(self):

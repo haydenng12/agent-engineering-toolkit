@@ -73,7 +73,7 @@ jobs:
           candidate="$GITHUB_WORKSPACE/candidate"
           authority="$GITHUB_WORKSPACE/authority/verification"
           [[ "$EXPECTED_COMMIT" =~ ^[a-f0-9]{40}$ && "$(git -C "$candidate" rev-parse HEAD)" == "$EXPECTED_COMMIT" ]]
-          [[ "$APPROVAL" =~ ^sha256:[a-f0-9]{64}$ && "$CHALLENGE" =~ ^[a-f0-9]{32,64}$ ]]
+          [[ "$APPROVAL" =~ ^sha256:[a-f0-9]{64}$ && "$CHALLENGE" =~ ^([a-f0-9]{2}){16,32}$ ]]
           key=$(mktemp)
           trap 'rm -f -- "$key"' EXIT
           printf '%s\n' "$SIGNING_KEY" > "$key"

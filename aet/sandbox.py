@@ -511,15 +511,20 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                 record["output_bytes"]=count
                 record["outcome"]=status
                 if status=="exited":
-                    proc.wait(timeout=max(0.1,started+grant.seconds-time.monotonic()))
+                    attached=proc.wait(timeout=max(0.1,started+grant.seconds-time.monotonic()))
                     observation=backend.inspect(name,timeout=min(10,remaining()))["State"]
-                    if observation.get("Running") is not False:
+                    if observation.get("Running") is not False or observation.get("Status")!="exited":
                         raise res.ContractError("Container did not terminate")
-                    if observation.get("Error"):
+                    if type(observation.get("OOMKilled")) is not bool or not isinstance(observation.get("Error"),str):
+                        raise res.ContractError("Incomplete container exit observation")
+                    if observation["Error"]:
                         record["startup_error"]=True
+                        raise res.ContractError("Container reported a startup error")
                     code=observation["ExitCode"]
-                    if type(code) is not int:
+                    if type(code) is not int or not 0<=code<=255:
                         raise res.ContractError("Invalid exit status")
+                    if code==0 and attached!=0:
+                        raise res.ContractError("Container output transport failed")
                     record["exit_code"]=code
                     record["outcome"]="oom" if observation.get("OOMKilled") else ("completed" if code==0 else "failed")
                     if record["outcome"]=="completed" and any(not backend.inspect(child,timeout=min(10,remaining()))["State"]["Running"] for child in record.get("sidecars",[])):

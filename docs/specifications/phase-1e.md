@@ -16,6 +16,10 @@ The external sandbox grant uses the [Phase 1C format](phase-1c.md). Approve role
 
 Each real sandbox invocation re-stages the inputs and compares the staged manifest with the approved digest before starting the workload. Changes to selected bytes or executable bits require a fresh plan. AET rejects symlinks, hardlinked source files, nested repositories, submodule paths, non-ASCII source paths and unresolved Git LFS pointers. A materialized ordinary file is evaluated by its actual bytes. AET does not certify a whole Git working tree from an allowlisted subset.
 
+Before signing, the controller recomputes the plan to detect changes to HEAD, selected inputs, installed code or context during execution. A changed plan leaves the challenge reserved without evidence. This final comparison cannot detect transient changes that were reverted. Keep the checkout protected throughout execution.
+
+The offline checker validates the policy and cross-checks the source list, snapshot, environment lock, workload image, provisioning grant, suite and context against the approved plan. It cannot independently reconstruct the source bytes or decide which commit should merge. The relying party must bind approval to the current merge candidate. Challenges encode 16 to 32 whole bytes in lowercase hexadecimal. Keep state, handoff and redemption directories under trusted ancestry to prevent replacement of replay records.
+
 ## Example
 
 For a program that must print the bytes 42 followed by LF, create this file in the protected authority directory. Calculate the expected digest from the independently specified response.
