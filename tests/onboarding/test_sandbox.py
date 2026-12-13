@@ -314,6 +314,54 @@ class SupervisorReceiptTests(ProjectFixture, unittest.TestCase):
             backend.require.assert_not_called()
             backend.start.assert_not_called()
 
+    def test_expiry_before_create_leaves_no_uncertain_reservation(self):
+        from unittest.mock import Mock
+        from types import SimpleNamespace
+        clock = SimpleNamespace(now=0)
+        clock.monotonic = lambda: clock.now
+        backend = Mock()
+        def info(*args, **kwargs):
+            clock.now = 2
+            return {}
+        backend.info.side_effect = info
+        backend.cleanup.return_value = True
+        with patch.object(sb, "time", clock):
+            for _ in range(2):
+                clock.now = 0
+                record = sb.execute(self.root, self.state, parse(), Role.EXPLORER, ["x"],
+                                    docker_factory=lambda state: backend, run_deadline=1)
+                self.assertEqual(record["outcome"], "timed_out")
+                self.assertFalse(record["create_uncertain"])
+                self.assertEqual(record["state"], "closed")
+                self.assertTrue(record["cleanup_confirmed"])
+        backend.require.assert_not_called()
+
+    def test_cancelled_probe_remains_cancelled_when_watchdog_expires(self):
+        from unittest.mock import Mock
+        effective = sp.effective(parse(), self.bundle, Role.EXPLORER)
+        for interrupted in (True, False):
+            backend = Mock()
+            factory = Mock(return_value=backend)
+            backend.info.return_value = {}
+            backend.inspect.side_effect = lambda name, timeout: inspect_fixture(effective, self.state/name/"source")
+            backend.start.return_value.poll.return_value = 0
+            watch = Mock()
+            watch.proc.poll.return_value = None
+            watch.finish.return_value = {"trigger": "deadline", "cleanup_confirmed": True}
+            def drain(proc, deadline, limit, stop, *args):
+                if interrupted:
+                    raise KeyboardInterrupt
+                self.assertTrue(stop())
+                return "cancelled", 0
+            with self.subTest(interrupted=interrupted), patch.object(sb, "Docker", factory), \
+                    patch("aet.sandbox_host.reserve"), patch("aet.sandbox_host.release") as release, \
+                    patch("aet.sandbox_watchdog.Watchdog", return_value=watch), patch.object(sb, "drain", drain):
+                record = sb.execute(self.root, self.state, parse(), Role.EXPLORER, ["x"],
+                                    docker_factory=factory, cancelled=Mock(side_effect=[False, True]))
+                self.assertEqual(record["outcome"], "cancelled")
+                self.assertEqual(record["state"], "closed")
+                release.assert_called_once()
+
     def test_cancelled_before_start_and_failed_creation(self):
         from unittest.mock import Mock
         effective=sp.effective(parse(),self.bundle,Role.EXPLORER)

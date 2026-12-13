@@ -494,13 +494,16 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                 watchdog.ready(min(5,remaining()))
                 create_uncertain=True
                 work_grant,network,descriptors=start_services(backend,name,grant,sidecars,remaining,watchdog,diagnostic_sink,service_processes)
+                create_uncertain=False
                 record["observed_services"]=[{"id":d["id"],"image":d["observed_image"],"runtime":d["observed_runtime"],"readiness":d["readiness_level"]} for d in descriptors]
                 save(journal,record)
                 argv=command(argv_factory(descriptors))
                 if watchdog.proc.poll() is not None:
                     raise res.ContractError("Service watchdog stopped before workload creation")
+            args=create_args(name,work_grant,snapshot,argv,channel is not None,export,network)
+            create_timeout=min(15,remaining())
             create_uncertain=True
-            backend.require(create_args(name,work_grant,snapshot,argv,channel is not None,export,network),timeout=min(15,remaining()))
+            backend.require(args,timeout=create_timeout)
             create_uncertain=False
             assert_config(backend.inspect(name,timeout=min(10,remaining())),work_grant,snapshot,channel is not None,network)
             if cancelled():
@@ -518,11 +521,16 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                 save(journal,record)
                 remaining()
                 proc=backend.start(name,channel is not None)
+                operator_cancelled=False
                 def stop():
-                    return cancelled() or (watchdog is not None and watchdog.proc.poll() is not None)
+                    nonlocal operator_cancelled
+                    operator_cancelled=cancelled()
+                    return operator_cancelled or (watchdog is not None and watchdog.proc.poll() is not None)
                 status,count=drain(proc,deadline,grant.log_mib*policy.MIB,stop,channel,capture,
                                    (lambda data:diagnostic_sink("workload",data)) if diagnostic_sink else None, stream_sink)
-                if time.monotonic()>=deadline:
+                if operator_cancelled:
+                    status="cancelled"
+                elif time.monotonic()>=deadline:
                     status="timed_out"
                 elif watchdog is not None and watchdog.proc.poll() is not None:
                     status="watchdog_failed"
@@ -575,7 +583,7 @@ def execute(root,state_path,grant,role,argv,*,cancelled=lambda:False,docker_fact
                     observed=watchdog.finish(grant.cleanup_seconds)
                     record["watchdog"]=observed
                     record["cleanup_confirmed"]=observed.get("cleanup_confirmed") is True
-                    if observed.get("trigger")=="deadline" and record["outcome"] not in ("completed","failed","oom"):
+                    if observed.get("trigger")=="deadline" and record["outcome"] not in ("completed","failed","oom","cancelled"):
                         record["outcome"]="timed_out"
                         record["exit_code"]=None
                     if not record["cleanup_confirmed"] and record["outcome"]=="completed":
