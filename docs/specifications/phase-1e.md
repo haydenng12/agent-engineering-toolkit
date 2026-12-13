@@ -8,6 +8,10 @@ Use a separately installed, reviewed AET wheel, a trusted Python environment, sy
 
 A release authority independently selects the policy and signer principal, reviews the plan, and issues an approval and challenge scoped to the actual decision. Candidate RES declarations can restrict execution or block readiness. They cannot select the authoritative policy, grant, controller or signer. Git author identity and the GitHub user who pushed a commit are independent of this trust configuration.
 
+## Technical review and release
+
+The reviewer role used for sandbox probes limits workload access. Running those probes does not create an independent review session. The [review procedure](agent-review.md) allows an external harness to perform the separate technical review in Phase 1E. The decision ledger records evidence acceptance only. A separate release authority must also check reviewer isolation, review outcome, applicable owner approvals, current head and base, and effective branch protection. See [E1 through E6](release-gates.md#phase-1e-verification).
+
 ## Policy and source
 
 The [policy schema](../../schemas/verification-policy-v1.schema.json) defines the interchange structure. Unknown keys, duplicate JSON keys and duplicate check IDs are errors. All checks are required, ordered and scoped to one profile per policy. Separate quick and full policies can select different suites. Revision and criteria fields are human identifiers. The suite digest covers every command, argument and expected output. The policy digest covers the complete parsed policy using AET's canonical JSON representation, including a final newline. Whitespace and JSON member order have no effect.

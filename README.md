@@ -1,5 +1,5 @@
 # agent-engineering-toolkit
- Reusable engineering infrastructure for reliable AI-assisted software development.
+AET gives agents and harnesses a controlled way to propose, verify and review software changes. A separate agent can review a candidate for a solo maintainer. The owner sets the policy and the controller enforces it. See [agent review and release authority](docs/specifications/agent-review.md) for role boundaries and the distinction between current verification and planned orchestration.
 
 ## ICM-first engineering context (Phase 1D+)
 

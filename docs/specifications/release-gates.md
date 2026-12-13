@@ -1,6 +1,8 @@
 # Release gates and verification plan
 
-Normative: no phase is complete merely because files exist. A gate must be backed by executed evidence at the exact reviewed snapshot. Required failures, blocked checks, unavailable infrastructure and missing evidence are not passes. Policy/security changes require a separate authorized authority; the implementer cannot approve its own changes. Document deviations and residual risk; no agent can approve its own gate changes. No automatic merge or release in Phase 1A.
+Normative: no phase is complete merely because files exist. A gate must be backed by executed evidence at the exact reviewed snapshot. Required failures, blocked checks, unavailable infrastructure and missing evidence are not passes. The owner or an externally delegated policy authority must authorize security and gate changes independently of the implementer. Document deviations and residual risk. No agent can approve its own gate changes. No automatic merge or release in Phase 1A.
+
+Apply [agent review and release authority](agent-review.md) to distinguish technical review from authorization. A separate agent can perform the technical review for a solo maintainer. Preserve any explicit human approval and provider requirements. A change to these documents cannot authorize its own adoption.
 
 ## Phase 1A acceptance
 
@@ -47,5 +49,17 @@ See [Phase 1D](phase-1d.md). Offline co-located PostgreSQL, Redis, SQLite and HT
 See [ICM integration](icm.md). Preserve typed execution semantics, migrate existing declarations with a digest-bound transaction, keep user source layout and root AGENTS.md intact. Context packages are role-scoped, hash-bound and non-authorizing. Actual fresh-agent walk tests, harness context delivery and protected evidence remain later gates.
 
 ## Phase 1E verification
+
+Record each outcome at the reviewed revision. Missing evidence keeps the release blocked.
+
+| ID | Required evidence |
+| --- | --- |
+| E1 | Externally approved policy, grant, controller, image and runtime identities plus the exact source selection and candidate binding. |
+| E2 | Protected observations and signed receipt checks covering success, failure, absent or contradictory observations, tampering, resource limits, credential isolation, cancellation and cleanup. |
+| E3 | Durable issuance and single redemption on the deployed store, verified signer rotation and revocation, freshness, interruption recovery and rollback controls. |
+| E4 | Fresh independent review of code and evidence with enforced read-only access, externally recorded results and separate authorization of trust changes. |
+| E5 | Effective target protection, restricted bypass and an independent required publisher. Demonstrate allowed and denied outcomes including revision changes, wrong publisher, stale evidence and absent review. |
+| E6 | Exact-revision development and backend qualification under the existing coverage and compatibility requirements. Distinguish candidate-controlled CI from the authority's decision. |
+
 
 See [trusted verification and evidence](phase-1e.md) for independently approved policy, signed receipts, protected CI deployment, qualification and outstanding release authority controls.

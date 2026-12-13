@@ -28,6 +28,8 @@ Managed mode requires external controls. External mode is useful for importing p
 
 ## Context and structured outcomes
 
+Apply [agent review and release authority](../specifications/agent-review.md) when qualifying reviewer independence. The controller must establish distinct execution identities, read-only access and evidence provenance separately from the harness response. A new conversation ID proves none of these controls by itself.
+
 Request carries role, run/request IDs, exact input snapshot and policy digests, logical profile, model, opaque workspace handle, task, acceptance criteria, document/evidence/prior-finding references by digest and explicit budgets. Reviewer receives original requirements, relevant diff and trusted verification evidence, never implementation chat history. The future trusted context builder resolves and mounts only authorized content, verifies hashes, and separates instructions from untrusted document data. A reference alone does not load content. No provider key or host path in request.
 
 Versioned JSON Schema defines separate implementation and review payloads. Review must cover each requested criterion exactly once; evidence digests must belong to the provided set. Pass requires every criterion passed with evidence and no blocking findings. Claims are advisory; independent tests and evidence checks remain authoritative. An implementation payload lists claimed changed paths, which the controller must independently diff and validate. Reject malformed JSON, duplicate keys, extra fields, wrong roles and inconsistent review verdicts. Never interpret a completed turn as approval.
