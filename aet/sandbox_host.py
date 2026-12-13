@@ -41,7 +41,10 @@ def reserve(state,name,values,maximum,*,directory=None):
         for path in d.glob("aet-*.json"):
             if path.is_symlink() or not path.is_file():
                 raise res.ContractError("Invalid shared reservation")
-            r=json.loads(project.read_bytes(d,path.name,65536))
+            try:
+                r=json.loads(project.read_bytes(d,path.name,65536))
+            except (ValueError, UnicodeError) :
+                raise res.ContractError("Invalid shared reservation JSON") from None
             if not isinstance(r,dict) or set(r)!={"state","name","reservation"} or path.stem!=r["name"]:
                 raise res.ContractError("Invalid shared reservation")
             validate_name(r["name"])
@@ -62,7 +65,10 @@ def release(state,name,*,directory=None):
     with FileLock(str(d/"lock"),timeout=5):
         p=d/(name+".json")
         if not p.exists():return
-        r=json.loads(project.read_bytes(d,p.name,65536))
+        try:
+            r=json.loads(project.read_bytes(d,p.name,65536))
+        except (ValueError, UnicodeError) :
+            raise res.ContractError("Invalid shared reservation JSON") from None
         if not isinstance(r,dict) or r.get("state")!=str(state) or r.get("name")!=name:
             raise res.ContractError("Shared reservation owner mismatch")
         p.unlink()
